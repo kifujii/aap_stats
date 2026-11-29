@@ -195,6 +195,16 @@ LABELS_JA = {
     "decided": "判断済み",
     "undecided": "未判断",
     "previous_sheets": "前回の判断シート",
+    # plan（R12-5）
+    "kind_label": "種類",
+    "migrate_total": "移行する数",
+    "migrate_by_human": "人が移行と判断",
+    "migrate_by_dependency": "依存で含める",
+    "skipped": "移行しない",
+    "unused_auto": "使われないため含めない",
+    "level": "区分",
+    "message": "内容",
+    "where": "判断シートの場所",
     # list: 組織
     "job_template_count": "ジョブテンプレート数",
     "workflow_job_template_count": "ワークフロー数",

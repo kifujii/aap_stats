@@ -161,6 +161,21 @@ def build_parser():
     report_cmd.add_arguments(p_report)
     _add_common(p_report, suppress=True)
     p_report.set_defaults(handler="report")
+
+    from .commands import plan as plan_cmd
+
+    p_plan = sub.add_parser(
+        "plan",
+        help="判断シートを取り込み、移行するリソースの一覧と問題を確かめる",
+        description="判断シート（report の CSV に判断を書き込んだもの）を取り込み、移行するリソースの一覧と、"
+        "それぞれを移行する理由を出します。判断の漏れ、書き方の誤り、矛盾があれば一覧で示し、終了コード 3 で終わります。",
+        epilog="例:\n  aapstats --profile source plan --decisions 判断シート.csv\n"
+        "  aapstats --profile source plan --decisions 組織A.csv --decisions 組織B.csv --format csv -o plan.csv",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    plan_cmd.add_arguments(p_plan)
+    _add_common(p_plan, suppress=True)
+    p_plan.set_defaults(handler="plan")
     return parser
 
 
@@ -181,6 +196,10 @@ def _handler(name):
         from .commands import info
 
         return info.run
+    if name == "plan":
+        from .commands import plan
+
+        return plan.run
     if name == "report":
         from .commands import report
 
