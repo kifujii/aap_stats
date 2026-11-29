@@ -3,6 +3,7 @@
 EXIT_OK = 0
 EXIT_CONNECTION = 1  # 接続・認証のエラー
 EXIT_USAGE = 2  # 引数・設定の誤り
+EXIT_DECISIONS = 3  # 判断シートに問題がある（plan / export）
 
 
 class AapStatsError(Exception):
