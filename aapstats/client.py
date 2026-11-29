@@ -23,6 +23,9 @@ log = logging.getLogger("aapstats")
 MAX_PAGE_SIZE = 200
 RETRY_STATUS = {429, 502, 503, 504}
 MAX_RETRIES = 4
+# 接続を確立するまでの待ち時間（秒）。応答を待つ時間（--timeout）とは分ける。
+# 接続先が応答しないときに、長く待たされないようにするため
+CONNECT_TIMEOUT = 10
 
 
 class AapClient:
@@ -33,6 +36,8 @@ class AapClient:
         self._next_slot = 0.0
         self.layout = None  # connect() で決まる
         self.request_count = 0
+        # 一度でも応答を受け取ったか。受け取る前の接続の失敗は、接続先の誤りや停止の可能性が高いため再試行しない
+        self._connected = False
         self._count_lock = threading.Lock()
         if not settings.verify_ssl:
             import urllib3
@@ -94,8 +99,9 @@ class AapClient:
         while True:
             self._throttle()
             started = time.monotonic()
+            timeout = (min(CONNECT_TIMEOUT, self.settings.timeout), self.settings.timeout)
             try:
-                resp = self._session().get(url, params=params, timeout=self.settings.timeout, **kwargs)
+                resp = self._session().get(url, params=params, timeout=timeout, **kwargs)
             except requests.exceptions.SSLError as e:
                 raise ApiError(
                     f"証明書の検証に失敗しました: {url}\n"
@@ -104,6 +110,12 @@ class AapClient:
                     url=url,
                 ) from e
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+                if not self._connected:
+                    raise ApiError(
+                        f"{self.settings.host} に接続できません: {self._describe(e, timeout[0])}。"
+                        "接続先の URL、ネットワーク、AAP が起動しているかを確かめてください",
+                        url=url,
+                    ) from e
                 if attempt < MAX_RETRIES:
                     attempt += 1
                     delay = 2**attempt
@@ -112,6 +124,7 @@ class AapClient:
                     continue
                 raise ApiError(f"接続できません: {url}（{e.__class__.__name__}）", url=url) from e
             elapsed = time.monotonic() - started
+            self._connected = True
             with self._count_lock:
                 self.request_count += 1
             log.debug("GET %s -> %d (%.2fs)", resp.url, resp.status_code, elapsed)
@@ -133,6 +146,20 @@ class AapClient:
                 time.sleep(delay)
                 continue
             return self._handle(resp, url)
+
+    @staticmethod
+    def _describe(exc, connect_timeout):
+        """接続の失敗の原因を、利用者に分かる言葉にする。"""
+        text = str(exc)
+        if isinstance(exc, requests.exceptions.ConnectTimeout):
+            return f"接続がタイムアウトしました（{connect_timeout:g} 秒）"
+        if isinstance(exc, requests.exceptions.ReadTimeout):
+            return "応答がタイムアウトしました"
+        if "Name or service not known" in text or "NameResolutionError" in text or "nodename nor servname" in text or "getaddrinfo failed" in text:
+            return "ホスト名を解決できません（名前解決の失敗）"
+        if "Connection refused" in text or "ConnectionRefusedError" in text:
+            return "接続を拒否されました（ポートが開いていないか、サービスが止まっている）"
+        return exc.__class__.__name__
 
     @staticmethod
     def _handle(resp, url):
