@@ -368,6 +368,11 @@ class Exporter:
             _put(row, "description", c.get("description"))
             row["inputs"] = inputs
             out.append(row)
+            if not c.get("organization"):
+                self.warn(
+                    f"認証情報 {c['name']} は組織に属していません（移行元では作成者の個人の持ち物）。"
+                    "移行先で作るには持ち主（ユーザー、チーム、組織）が必要なため、適用するときに持ち主を決めてください"
+                )
             if cid in sources:
                 self.warn(f"認証情報 {c['name']} は、外部の秘密情報管理（{', '.join(sources[cid])}）から値を取っています。この連携は書き出さないため、移行先で設定し直してください")
         return out
