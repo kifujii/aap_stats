@@ -176,6 +176,20 @@ def build_parser():
     plan_cmd.add_arguments(p_plan)
     _add_common(p_plan, suppress=True)
     p_plan.set_defaults(handler="plan")
+
+    from .commands import export as export_cmd
+
+    p_export = sub.add_parser(
+        "export",
+        help="移行対象を、モジュールの引数の形の YAML に書き出す",
+        description="plan と同じ確認を行い、問題がなければ、移行するリソースを ansible.controller / ansible.platform の"
+        "モジュールの引数の形の YAML に書き出します。問題があれば何も書き出さず、終了コード 3 で終わります。",
+        epilog="例:\n  aapstats --profile source export --decisions 判断シート.csv --output-dir export/",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    export_cmd.add_arguments(p_export)
+    _add_common(p_export, suppress=True)
+    p_export.set_defaults(handler="export")
     return parser
 
 
@@ -196,6 +210,10 @@ def _handler(name):
         from .commands import info
 
         return info.run
+    if name == "export":
+        from .commands import export
+
+        return export.run
     if name == "plan":
         from .commands import plan
 
