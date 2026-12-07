@@ -1,15 +1,75 @@
 # aapstats
 
-Ansible Automation Platform（AAP）の移行で、移行するリソースを選ぶための判断材料を API から取得するツールです。API は GET だけを使い、AAP 上のリソースは変更しません。
+Ansible Automation Platform（AAP）を移行するときに、何を移すかを決め、移すものを移行先で作り直せる形で書き出すツールです。AAP の API から、リソースの一覧、依存関係、ジョブの実行状況を取得し、人が判断するための判断シートを作ります。判断が決まったら、移行するリソースの定義を YAML に書き出します。GitLab も移す場合は、移行元の GitLab の定義とプロジェクトも書き出します。
+
+AAP と GitLab のデータは変更しません。AAP には読み取り（GET）だけを行います。GitLab に対しては、`gitlab-export` がプロジェクトのエクスポートのファイルを作る操作を行うだけです。
+
+## このツールでできること
+
+**こんなときに使います**
+
+- AAP を移行する前に、使われているリソースと使われていないリソースを洗い出し、移すものを決めたいとき
+- テンプレートを移すときに、一緒に移す必要があるもの（プロジェクト、インベントリ、認証情報など）を知りたいとき
+- ジョブの実行回数、成功率、実行時間を、テンプレートごとや月ごとに集計したいとき
+- 移すと決めたリソースを、移行先の AAP で作り直すための定義に書き出したいとき
+- AAP が使う GitLab も一緒に移すため、ユーザー、グループ、プロジェクトを書き出したいとき
+
+**機能の一覧**
+
+各コマンドの節に、検証環境で実行した結果の例を載せています（「結果の例」を開くと表示されます）。
+
+| やりたいこと | コマンド | 結果 | 接続先 |
+|---|---|---|---|
+| 接続を確かめ、規模をつかむ | [info](#info) | 接続先とバージョン、リソースの種類ごとの件数、ジョブ履歴が残っている期間、履歴の削除設定 | AAP |
+| リソースを一覧で見る。使われていないものを探す | [list](#list) | リソースの一覧（参照先は名前で表示）。絞り込みで、長く実行されていないテンプレートや、どこからも使われていない認証情報などを探せる | AAP |
+| テンプレートを移すときに、一緒に要るものを知る | [deps](#deps) | テンプレートが依存するリソースの木と一覧 | AAP |
+| ジョブの実行状況を集計する | [sync](#sync) → [stats](#stats) | `sync` でジョブ履歴を手元に保存し、`stats` でテンプレートごとの実行回数、成功率、実行時間などを集計する | `sync`: AAP、`stats`: なし |
+| 移すかどうかを、人が判断する | [report](#report) | 判断シート（CSV）。リソースごとに、判断の材料（最終実行日時、実行回数、使っているもの）と、ツールの提案が付く | AAP |
+| 判断に漏れや矛盾がないかを確かめる | [plan](#plan) | 移行するリソースの一覧と、移行する理由。判断の漏れや矛盾があれば、その一覧 | AAP |
+| 移行先で作り直す定義を書き出す | [export](#export) | 移行するリソースの YAML（AAP のモジュールの引数の形）。秘密の値は書き出さず、Vault の変数で参照する | AAP |
+| GitLab を移す準備をする | [gitlab-export](#gitlab-export) | ユーザー、グループ、プロジェクトの定義と、プロジェクトのファイル（エクスポートと git bundle） | GitLab |
+
+**移行の流れ**
+
+```
+移行元の側                                                     移行先の側
+──────────────────────────────────────────────────────────────────────────────────
+info / list / deps / sync・stats   現状を調べる
+        ↓
+report          判断シートを出す → 人が判断を書き込む
+        ↓
+plan            判断の漏れと矛盾を確かめる（問題がなくなるまで、判断シートを直してくり返す）
+        ↓
+export          移行するリソースを YAML に書き出す ──────→ aap-config（playbook）が移行先の AAP に作る
+gitlab-export   GitLab の定義とプロジェクトを書き出す ──→ gitlab-config（playbook）が移行先の GitLab に作る
+```
+
+移行先で定義を適用する playbook（aap-config、gitlab-config）は、このツールとは別のリポジトリです。playbook は、`ansible.controller` と `ansible.platform` のコレクションが入った EE で実行します。移行の前に関係者と調整することや、当日の作業の順番は、**[移行のチェックリスト](docs/migration-checklist.md)** にまとめています。移行の作業を始める前に、まずこちらを確かめてください。
 
 要件は [requirements.md](requirements.md) にまとめています。
 
+## 前提条件
+
+| 項目 | 条件 |
+|---|---|
+| 実行する場所 | Linux のサーバー。移行元の AAP に HTTPS で接続できること。`gitlab-export` を使う場合は、移行元の GitLab にも HTTPS で接続できること |
+| インターネット | 不要。資材は zip で持ち込み、pip でのインストールも行わない |
+| Python | 3.9 以上と `requests`（RHEL では多くの場合、最初から入っている）。`rich` があれば表の表示に使う（任意） |
+| git | `gitlab-export` で git bundle を作る場合だけ必要 |
+| AAP | AAP 2.5 以降（Gateway 経由の API）。AAP 2.4 以前の API の構成にも対応し、どちらかを自動で判別する。動作は AAP 2.5 で確かめている |
+| AAP のトークン | Read スコープのトークン。このツール専用のユーザーを作り、システム監査者（System Auditor）の権限を付けることを勧める（「[3. AAP でトークンを作る](#3-aap-でトークンを作る)」） |
+| GitLab のトークン | `gitlab-export` を使う場合だけ必要。GitLab の管理者のトークン（スコープ `api`、`read_repository`）。ユーザーのメールアドレスを読むことと、プロジェクトのエクスポートに、管理者の権限が要るため |
+| root 権限 | なくても使える。`/opt` や `/etc` に置けない場合は、自分のホームに置く（「[root 権限がない場合はホームに置く](#root-権限がない場合はホームに置く)」） |
+
 ## 目次
 
-- [置き場所の全体像](#置き場所の全体像)（[設定ファイルを探す順番](#設定ファイルを探す順番) / [プロファイルの選び方](#プロファイルの選び方)）
+**はじめに**
+
+- [このツールでできること](#このツールでできること) / [前提条件](#前提条件) / [移行のチェックリスト](docs/migration-checklist.md)
 
 **導入（管理者が 1 回だけ行う）**
 
+- [置き場所の全体像](#置き場所の全体像)（[設定ファイルを探す順番](#設定ファイルを探す順番) / [プロファイルの選び方](#プロファイルの選び方)）
 - [1. 動作環境を確かめる](#1-動作環境を確かめる)
 - [2. 資材を置く](#2-資材を置く)
 - [3. AAP でトークンを作る](#3-aap-でトークンを作る)
@@ -19,6 +79,13 @@ Ansible Automation Platform（AAP）の移行で、移行するリソースを�
 **利用の準備（各ユーザーが行う）**
 
 - [6. 共通の設定を指定して実行する](#6-共通の設定を指定して実行する)
+
+**コマンドの使い方**
+
+- [共通のオプション](#共通のオプション)
+- 現状を調べる: [info](#info) / [list](#list)（[絞り込み](#絞り込み)） / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)）
+- 移行を判断する: [report](#report) / [plan](#plan)
+- 書き出す: [export](#export) / [gitlab-export](#gitlab-export)
 
 **任意の設定**（中身は折りたたんでいます）
 
@@ -30,17 +97,13 @@ Ansible Automation Platform（AAP）の移行で、移行するリソースを�
 - [設定ファイルに書ける項目](#設定ファイルに書ける項目)
 - [環境変数で指定する](#環境変数で指定する)
 
-**コマンドの使い方**
+**その他**
 
-- [共通のオプション](#共通のオプション)
-- [info](#info) / [list](#list) / [絞り込み](#絞り込み) / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)） / [report](#report) / [plan](#plan) / [export](#export) / [gitlab-export](#gitlab-export)
 - [テスト](#テスト)
 
-**移行の作業**
+## 導入（管理者が 1 回だけ行う）
 
-- [移行のチェックリスト](docs/migration-checklist.md)（関係者との事前の調整から、移行のあとの後始末まで）
-
-## 置き場所の全体像
+### 置き場所の全体像
 
 このツールは、Linux サーバーの各ユーザーが使う前提です。資材、接続先の設定、AAP のトークンはサーバーに 1 つだけ置き、全ユーザーで共有します。手元に保存するジョブ履歴（`sync` で作る SQLite）は、ユーザーごとに作られます。
 
@@ -53,7 +116,7 @@ Ansible Automation Platform（AAP）の移行で、移行するリソースを�
 
 置き場所は変えられます。以降は上の表の場所で説明します。
 
-### 設定ファイルを探す順番
+#### 設定ファイルを探す順番
 
 ツールは、設定ファイルを次の順で探し、最初に見つかったものを使います。
 
@@ -65,7 +128,7 @@ Ansible Automation Platform（AAP）の移行で、移行するリソースを�
 
 root 権限がなく、`/etc` や `/opt` にディレクトリを作れない場合は、3 の既定の場所を使います。資材、設定、トークン、履歴をすべて自分のホームに置けば、root 権限なしで使えます。手順は「[root 権限がない場合はホームに置く](#root-権限がない場合はホームに置く)」にあります。
 
-### プロファイルの選び方
+#### プロファイルの選び方
 
 設定ファイルには、接続先ごとに「プロファイル」を書きます。`[source]` や `[target]` の部分がプロファイルの名前です。どのプロファイルを使うかは、`--profile` で指定します。
 
@@ -73,6 +136,9 @@ root 権限がなく、`/etc` や `/opt` にディレクトリを作れない場
 python3 -m aapstats --profile source info     # [source] の接続先を使う
 python3 -m aapstats --profile target info     # [target] の接続先を使う
 ```
+
+<details>
+<summary>--profile を省略したとき、ジョブ履歴のファイル名、同じ AAP を 2 つのプロファイルに書いたとき</summary>
 
 **`--profile` を省略したとき**
 
@@ -120,7 +186,7 @@ token_file = /etc/aapstats/target.token
 
 同じ AAP は、1 つのプロファイルにだけ書いてください。`--profile` を省略したい場合は、その AAP のプロファイルの名前を `[default]` にします。
 
-## 導入（管理者が 1 回だけ行う）
+</details>
 
 ### 1. 動作環境を確かめる
 
@@ -229,270 +295,6 @@ python3 -m aapstats --profile source info
 - ジョブ履歴はユーザーごとに作られます。各ユーザーが `sync` すると、そのたびに AAP から履歴を取得するため、AAP の負荷はユーザーの数だけ増えます。履歴が多い場合は、初回の `sync` に `--since` を付けて、必要な期間だけを取得してください。
 - 毎回ディレクトリを移動するのが手間なら、「[エイリアスでどこからでも実行する](#エイリアスでどこからでも実行する)」を設定します。
 
-## 任意の設定
-
-### root 権限がない場合はホームに置く
-
-<details>
-<summary>手順を表示</summary>
-
-root 権限がなく、`/opt` や `/etc` にディレクトリを作れない場合は、すべてを自分のホームに置きます。設定ファイルを既定の場所（`~/.config/aapstats/config.ini`）に置くので、`AAPSTATS_CONFIG` の指定は要りません。
-
-| もの | 置き場所 |
-|---|---|
-| 資材 | `~/aapstats` |
-| 設定ファイル | `~/.config/aapstats/config.ini` |
-| AAP のトークン | `~/.config/aapstats/source.token` |
-| ジョブ履歴 | `~/.local/share/aapstats/source.sqlite` |
-
-この置き方では、設定とトークンを自分だけが読めるようにします（権限 600）。ほかのユーザーと共有はしません。ほかのユーザーも使う場合は、各自が同じ手順で自分のホームに置きます。
-
-**1. 資材を置く**（手順 2 の代わり）
-
-```
-unzip -q aap_stats-main.zip -d ~
-mv ~/aap_stats-main ~/aapstats
-```
-
-**2. 設定ファイルを置く**（手順 4 の代わり）
-
-```
-mkdir -p -m 700 ~/.config/aapstats
-install -m 600 ~/aapstats/config.ini.example ~/.config/aapstats/config.ini
-vi ~/.config/aapstats/config.ini
-```
-
-`host` に接続先を、`token_file` にトークンのファイルを書きます。自分だけが読む設定なので、`~` を使って書けます。
-
-```
-[source]
-host = https://aap-source.example.com
-token_file = ~/.config/aapstats/source.token
-```
-
-**3. トークンを保存する**（手順 5 の代わり）
-
-```
-install -m 600 /dev/null ~/.config/aapstats/source.token
-read -rs AAPTOK && printf '%s' "$AAPTOK" > ~/.config/aapstats/source.token && unset AAPTOK
-```
-
-**4. 実行する**（手順 6 の代わり）
-
-```
-cd ~/aapstats
-python3 -m aapstats --profile source info
-```
-
-**エイリアスと cron の書き方**
-
-資材の場所が `~/aapstats` になり、`AAPSTATS_CONFIG` が要らなくなります。
-
-```
-# エイリアス（~/.bashrc に追加）
-alias aapstats='PYTHONPATH=$HOME/aapstats python3 -m aapstats'
-
-# cron（crontab -e で追加）
-0 2 * * * PYTHONPATH=$HOME/aapstats /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
-```
-
-</details>
-
-### グループでトークンを読めるユーザーを絞る
-
-<details>
-<summary>手順を表示</summary>
-
-ツールが動くために必要なのは、実行したユーザーが設定ファイルとトークンのファイルを読めることだけです。グループは必須ではありません。グループを作るかどうかで、トークンを読めるユーザーの範囲が変わります。
-
-| | トークンを読めるユーザー | 設定ファイルとトークンの権限 |
-|---|---|---|
-| グループを作らない（手順 4・5 のとおり） | **サーバーにログインできる全ユーザー** | 644（全ユーザーが読める） |
-| グループを作る（この手順） | グループに入れたユーザーだけ | 640（持ち主の root とグループだけが読める） |
-
-グループを作らない場合、このツールを使わないユーザーも AAP のトークンを読めるようになり、そのトークンで AAP の API を読めます。サーバーにログインできるのが、ツールを使ってよい人だけであれば、グループを作らなくても問題ありません。そうでなければ、グループを作ることを勧めます。
-
-**グループを作る**
-
-グループへの追加は、そのユーザーが次にログインしたときから有効になります。
-
-```
-sudo groupadd aapstats
-sudo usermod -aG aapstats <ユーザー名>    # ツールを使うユーザーごとに実行する
-```
-
-**設定ファイルを置く（手順 4 の代わり）**
-
-```
-sudo install -d -m 750 -g aapstats /etc/aapstats
-sudo install -m 640 -g aapstats /opt/aapstats/config.ini.example /etc/aapstats/config.ini
-sudo vi /etc/aapstats/config.ini
-```
-
-**トークンを保存する（手順 5 の代わり）**
-
-先に権限 640 の空のファイルを作ってから書き込みます。トークンを書き込んでから権限を変えると、その間だけ他のユーザーにも読める状態になるためです。
-
-```
-sudo install -m 640 -g aapstats /dev/null /etc/aapstats/source.token
-read -rs AAPTOK && printf '%s' "$AAPTOK" | sudo tee /etc/aapstats/source.token > /dev/null && unset AAPTOK
-```
-
-すでに手順 4・5 で置いたファイルを絞る場合は、権限を変えます。
-
-```
-sudo chgrp aapstats /etc/aapstats /etc/aapstats/*
-sudo chmod 750 /etc/aapstats
-sudo chmod 640 /etc/aapstats/*
-```
-
-</details>
-
-### エイリアスでどこからでも実行する
-
-<details>
-<summary>手順を表示</summary>
-
-エイリアスを登録すると、どのディレクトリからでも `aapstats` だけで実行できます。
-
-```
-echo "alias aapstats='PYTHONPATH=/opt/aapstats python3 -m aapstats'" >> ~/.bashrc
-source ~/.bashrc
-aapstats --help
-```
-
-エイリアスを使うときは、次の 2 点に注意してください。
-
-- エイリアスが効くのは、ログインして手でコマンドを打つときだけです。シェルスクリプト、cron、`sudo` の後ろでは効きません。cron での書き方は「[cron で定期実行する](#cron-で定期実行する)」を参照してください。
-- `-o` で保存するファイルは、資材のディレクトリではなく、コマンドを実行したディレクトリに作られます。
-
-</details>
-
-### cron で定期実行する
-
-<details>
-<summary>手順を表示</summary>
-
-AAP 側の古いジョブ履歴は、保持期間（初期値は 120 日）を過ぎると削除されます。`sync` を cron で毎晩実行しておくと、削除される前の履歴を手元に残し続けられます。
-
-cron では、エイリアスと `~/.bashrc` が使えません。そのため、共通の設定ファイルの場所（`AAPSTATS_CONFIG`）と資材の場所を、cron の行の中で指定します。書き方は次の 2 通りです。どちらも、`crontab -e` で各ユーザーの crontab に書きます。
-
-**書き方 1：資材のディレクトリに移動してから実行する**
-
-```
-# 毎日 2:00 に、移行元の履歴を取得する
-0 2 * * * cd /opt/aapstats && AAPSTATS_CONFIG=/etc/aapstats/config.ini /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
-```
-
-**書き方 2：移動せず、フルパスで実行する**
-
-`PYTHONPATH` で資材の場所を指定すると、ディレクトリを移動しなくても実行できます。
-
-```
-# 毎日 2:00 に、移行元の履歴を取得する
-0 2 * * * AAPSTATS_CONFIG=/etc/aapstats/config.ini PYTHONPATH=/opt/aapstats /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
-
-# 毎週月曜 7:00 に、移行判定の CSV を日付入りのファイル名で保存する
-0 7 * * 1 AAPSTATS_CONFIG=/etc/aapstats/config.ini PYTHONPATH=/opt/aapstats /usr/bin/python3 -m aapstats --profile source report --format csv -o $HOME/aapstats/report-$(date +\%Y\%m\%d).csv >> $HOME/aapstats-report.log 2>&1
-```
-
-共通の値を crontab の先頭に書いておくと、各行を短くできます。
-
-```
-AAPSTATS_CONFIG=/etc/aapstats/config.ini
-PYTHONPATH=/opt/aapstats
-
-0 2 * * * /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
-```
-
-**cron で気をつけること**
-
-- **`python3` はフルパスで書きます。** cron の `PATH` は最小限（`/usr/bin:/bin`）です。`python3` の場所は `command -v python3` で確かめられます。RHEL では `/usr/bin/python3` です。
-- **`%` は `\%` と書きます。** crontab では `%` が改行の意味になるためです。上の例の `date +\%Y\%m\%d` がこれに当たります。
-- **`-o` の保存先は絶対パスで書きます。** 書き方 1 で相対パスにすると、資材のディレクトリ（`/opt/aapstats`）に保存しようとして失敗します。一般ユーザーは、資材のディレクトリに書き込めないためです。保存先のディレクトリ（上の例では `$HOME/aapstats`）は、先に作っておきます。
-- **ログを残します。** 上の例のように `>> ログファイル 2>&1` を付けると、進捗とエラーが残ります。
-- **`sync` の二重起動を防ぎます。** 初回の `sync` は長くかかることがあります。前の `sync` が終わる前に次が始まらないよう、`flock -n` を前に付けておくと安全です。次の例は、crontab の先頭に `AAPSTATS_CONFIG` と `PYTHONPATH` を書いた場合の形です。
-
-```
-0 2 * * * flock -n $HOME/.aapstats-sync.lock /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
-```
-
-</details>
-
-### 資材を更新する
-
-<details>
-<summary>手順を表示</summary>
-
-新しい zip を展開し、`/opt/aapstats` を置き換えます。設定ファイル（`/etc/aapstats`）と各ユーザーのジョブ履歴（`~/.local/share/aapstats`）は資材のディレクトリの外にあるため、置き換えても消えません。
-
-```
-sudo unzip -q aap_stats-main.zip -d /tmp
-sudo rm -rf /opt/aapstats.old && sudo mv /opt/aapstats /opt/aapstats.old
-sudo mv /tmp/aap_stats-main /opt/aapstats
-```
-
-</details>
-
-### 設定ファイルに書ける項目
-
-<details>
-<summary>一覧を表示</summary>
-
-設定ファイルのプロファイル（`[source]` など）に書ける項目です。コマンドのオプションで指定した値が、設定ファイルより優先します。設定ファイルにない項目は、環境変数から読みます。
-
-| 項目 | 内容 | 既定 | 対応するオプション / 環境変数 |
-|---|---|---|---|
-| `host` | 接続先の URL | （必須） | `--host` / `AAP_HOST` |
-| `token_file` | トークンを保存したファイル。共有する設定では絶対パスで書く | なし | `AAP_TOKEN_FILE` |
-| `token` | トークンそのもの。ファイルに分けられないとき用で、勧めない | なし | `AAP_TOKEN` |
-| `username` / `password` | トークンの代わりに、ユーザー名とパスワードで認証する | なし | `AAP_USERNAME` / `AAP_PASSWORD` |
-| `password_file` | パスワードを保存したファイル | なし | `AAP_PASSWORD_FILE` |
-| `verify_ssl` | `false` で証明書の検証をしない | `true` | `--insecure` / `AAP_VERIFY_SSL` |
-| `ca_file` | 社内 CA の証明書ファイル | なし | `--ca-file` / `AAP_CA_FILE` |
-| `api_version` | API の構成（`auto`、`gateway`、`legacy`） | `auto` | `--api-version` / `AAP_API_VERSION` |
-| `timezone` | 日時を表示するタイムゾーン | `Asia/Tokyo` | `--tz` / `AAP_TIMEZONE` |
-| `timeout` | 1 回の問い合わせを待つ秒数 | 60 | `--timeout` / `AAP_TIMEOUT` |
-| `max_workers` | 同時に送る問い合わせの数 | 4 | `--max-workers` / `AAP_MAX_WORKERS` |
-| `request_interval` | 問い合わせの最小間隔の秒数 | 0 | `--request-interval` / `AAP_REQUEST_INTERVAL` |
-| `unused_days` | `report` で未使用とみなす日数 | 90 | `--unused-days` / `AAP_UNUSED_DAYS` |
-| `gitlab_url` | `gitlab-export` で読む GitLab の URL | なし | `AAP_GITLAB_URL` |
-| `gitlab_token_file` | GitLab の管理者のトークンを保存したファイル | なし | `AAP_GITLAB_TOKEN_FILE` |
-| `gitlab_token` | GitLab のトークンそのもの。ファイルに分けられないとき用で、勧めない | なし | `AAP_GITLAB_TOKEN` |
-
-トークンとユーザー名・パスワードの両方を書いた場合は、トークンを使います。
-
-</details>
-
-### 環境変数で指定する
-
-<details>
-<summary>一覧を表示</summary>
-
-設定ファイルの代わりに、環境変数で指定することもできます。
-
-| 環境変数 | 内容 |
-|---|---|
-| `AAPSTATS_CONFIG` | 設定ファイルのパス（既定: `~/.config/aapstats/config.ini`） |
-| `AAPSTATS_DATA_DIR` | ジョブ履歴の保存先のディレクトリ（既定: `~/.local/share/aapstats`） |
-| `AAP_HOST` | 接続先の URL |
-| `AAP_TOKEN` / `AAP_TOKEN_FILE` | トークン / トークンを保存したファイル |
-| `AAP_USERNAME` / `AAP_PASSWORD` | ユーザー名 / パスワード |
-| `AAP_PASSWORD_FILE` | パスワードを保存したファイル |
-| `AAP_VERIFY_SSL` | `false` で証明書の検証を無効にする |
-| `AAP_CA_FILE` | CA 証明書のファイル |
-| `AAP_API_VERSION` | API の構成（`auto`、`gateway`、`legacy`） |
-| `AAP_TIMEZONE` | 日時を表示するタイムゾーン |
-| `AAP_TIMEOUT` / `AAP_MAX_WORKERS` / `AAP_REQUEST_INTERVAL` | 問い合わせの待ち時間 / 同時に送る数 / 最小間隔 |
-| `AAP_UNUSED_DAYS` | `report` で未使用とみなす日数 |
-| `AAP_GITLAB_URL` / `AAP_GITLAB_TOKEN_FILE` / `AAP_GITLAB_TOKEN` | `gitlab-export` で読む GitLab の URL / トークンのファイル / トークン |
-
-各項目の意味と既定値は「[設定ファイルに書ける項目](#設定ファイルに書ける項目)」を参照してください。
-
-パスワードとトークンは、シェルの履歴に残らないよう、コマンドの引数では受け取りません。
-
-</details>
-
 ## コマンドの使い方
 
 以降の例は、資材のディレクトリで `python3 -m aapstats` と打つ形で書いています。エイリアスを登録した場合は、`aapstats` に読み替えてください。
@@ -556,6 +358,68 @@ python3 -m aapstats --help
 
 接続先、判別したバージョン、リソースごとの件数、残っているジョブ履歴の期間、履歴の削除設定（Cleanup Job Details）を表示します。
 
+```
+python3 -m aapstats --profile source info
+```
+
+- 最初に接続を確かめるときに使います。設定やトークンに誤りがあれば、原因を示してエラーになります。
+- 残っているジョブ履歴が判断の期間（既定は 90 日）より短いときは、警告を出します。
+
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source info
+警告: 残っているジョブ履歴は 0 日分で、判定の既定値の 90 日に足りません。履歴にない期間の判定は、テンプレートの最終実行日時（last_job_run）で補います（R3-6）
+■ 接続先
++--------------------+------------------------------------------+
+| item               | value                                    |
++====================+==========================================+
+| host               | https://aap-source.example.com      |
+| profile            | source                                   |
+| api_layout         | AAP 2.5 以降（Gateway 経由）（自動判別） |
+| controller_version | 4.6.36                                   |
+| gateway_version    | 2.5                                      |
+| user               | admin                                    |
+| user_role          | システム管理者                           |
+| timezone           | Asia/Tokyo                               |
++--------------------+------------------------------------------+
+
+■ リソースの件数
++------------------------+--------------------------------+-------+------------------------+
+| resource               | label                          | count | note                   |
++========================+================================+=======+========================+
+| organizations          | 組織                           |     2 |                        |
+| job_templates          | ジョブテンプレート             |     8 |                        |
+| workflow_job_templates | ワークフロージョブテンプレート |     1 |                        |
+| schedules              | スケジュール                   |     6 |                        |
+| projects               | プロジェクト                   |     3 |                        |
+| inventories            | インベントリ                   |     4 |                        |
+| credentials            | 認証情報                       |     6 |                        |
+| credential_types       | カスタム認証情報タイプ         |     1 | 組み込みのタイプを除く |
+| execution_environments | 実行環境                       |     4 |                        |
+| teams                  | チーム                         |     1 |                        |
+| authenticators         | Authentication Method          |     2 |                        |
++------------------------+--------------------------------+-------+------------------------+
+
+■ ジョブ履歴の期間
++---------------+----------------------+-------+---------------------+---------------------+------+------+
+| resource      | label                | count | oldest              | newest              | days | note |
++===============+======================+=======+=====================+=====================+======+======+
+| jobs          | ジョブ実行履歴       |    12 | 2026-12-07 16:25:59 | 2026-12-07 16:27:16 |    0 |      |
+| workflow_jobs | ワークフロー実行履歴 |     1 | 2026-12-07 16:26:55 | 2026-12-07 16:26:55 |    0 |      |
++---------------+----------------------+-------+---------------------+---------------------+------+------+
+
+■ 履歴の削除設定（Cleanup Job Details）
++---------------------+----------------------+---------+----------------+---------------------+------+
+| name                | schedule             | enabled | retention_days | next_run            | note |
++=====================+======================+=========+================+=====================+======+
+| Cleanup Job Details | Cleanup Job Schedule | true    | 120            | 2026-12-13 14:35:15 |      |
++---------------------+----------------------+---------+----------------+---------------------+------+
+```
+
+</details>
+
 ### list
 
 リソースの一覧を出します。参照先（プロジェクト、インベントリなど）は ID ではなく名前で表示します。
@@ -565,6 +429,29 @@ python3 -m aapstats --profile source list job_templates
 python3 -m aapstats --profile source list credentials --wide --format csv -o credentials.csv
 python3 -m aapstats --profile source list projects --columns name,scm_url,used_by_templates --lang ja
 ```
+
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source list job_templates
+情報: 取得しています: job_templates, schedules, workflow_job_template_nodes
+情報: 8 件（絞り込み前 8 件、API リクエスト数 4）
++----+-------------------+--------------+------------------+-----------------+----------------+---------------------+-----------------------+---------------------+-----------------+
+| id | name              | organization | project          | playbook        | inventory      | credentials         | execution_environment | last_job_run        | last_job_status |
++====+===================+==============+==================+=================+================+=====================+=======================+=====================+=================+
+| 16 | api-job           | Default      | aap-playbooks    | hello.yml       | local-inv      | api-cred, linux-ssh |                       | 2026-12-07 16:26:46 | successful      |
+|  7 | Demo Job Template | Default      | Demo Project     | hello_world.yml | Demo Inventory | Demo Credential     |                       |                     | never updated   |
+| 13 | fail-job          | Default      | aap-playbooks    | fail.yml        | local-inv      | linux-ssh           |                       | 2026-12-07 16:26:35 | failed          |
+| 11 | hello             | Default      | aap-playbooks    | hello.yml       | local-inv      | linux-ssh           |                       | 2026-12-07 16:27:11 | successful      |
+| 14 | legacy-job        | Default      | legacy-playbooks | legacy.yml      | local-inv      | linux-ssh           |                       |                     | never updated   |
+| 17 | scm-inv-job       | Default      | aap-playbooks    | site.yml        | scm-inv        | linux-ssh           |                       | 2026-12-07 16:26:52 | successful      |
+| 12 | site              | Default      | aap-playbooks    | site.yml        | local-inv      | linux-ssh           | custom-ee             | 2026-12-07 16:27:19 | successful      |
+| 15 | survey-job        | Default      | aap-playbooks    | survey.yml      | local-inv      | linux-ssh           |                       | 2026-12-07 16:26:40 | successful      |
++----+-------------------+--------------+------------------+-----------------+----------------+---------------------+-----------------------+---------------------+-----------------+
+```
+
+</details>
 
 | リソース | 主な列 |
 |---|---|
@@ -832,6 +719,58 @@ python3 -m aapstats deps workflow_job_template "月次パッチ適用"
 python3 -m aapstats deps jt 19 --format csv -o deps.csv
 ```
 
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source deps wfjt deploy-wf
+情報: 取得しています: job_templates, workflow_job_templates, workflow_job_template_nodes, schedules, projects, inventories, inventory_sources, credentials, credential_types, execution_environments, organizations
+情報: 一緒に移行が必要なリソース: 12 件
+[ワークフロー] deploy-wf (id=18)  … ノード 6 個
+├─ [組織] Default (id=1)
+├─ [インベントリ] local-inv (id=2)  … normal、ホスト 1 台
+├─ [プロジェクト] aap-playbooks (id=8)  … git https://gitlab-source.example.com/automation/aap-playbooks.git
+│  └─ [認証情報] gitlab-src (id=3)  … Source Control
+├─ [インベントリソース] scm-inv-source (id=10)  … scm
+│  ├─ [インベントリ] scm-inv (id=3)  … normal、ホスト 1 台
+│  └─ [プロジェクト] aap-playbooks (id=8)  … （上に展開済み）
+├─ [ジョブテンプレート] hello (id=11)  … Playbook: hello.yml
+│  ├─ [プロジェクト] aap-playbooks (id=8)  … （上に展開済み）
+│  ├─ [インベントリ] local-inv (id=2)  … normal、ホスト 1 台
+│  ├─ [認証情報] linux-ssh (id=4)  … Machine
+│  └─ [スケジュール] hello-daily (id=6)
+├─ [承認ノード] 本番適用の承認 (id=19)  … 承認ノード（ワークフローと一緒に移行される）
+├─ [ジョブテンプレート] site (id=12)  … Playbook: site.yml
+│  ├─ [プロジェクト] aap-playbooks (id=8)  … （上に展開済み）
+│  ├─ [インベントリ] local-inv (id=2)  … normal、ホスト 1 台
+│  ├─ [認証情報] linux-ssh (id=4)  … Machine
+│  └─ [実行環境] custom-ee (id=4)  … registry.redhat.io/ansible-automation-platform-25/ee-supported-rhel8:latest
+└─ [ジョブテンプレート] fail-job (id=13)  … Playbook: fail.yml
+   ├─ [プロジェクト] aap-playbooks (id=8)  … （上に展開済み）
+   ├─ [インベントリ] local-inv (id=2)  … normal、ホスト 1 台
+   └─ [認証情報] linux-ssh (id=4)  … Machine
+
+■ 一緒に移行が必要なリソース
++--------------------+----+----------------+--------------------------------------------------------------+--------------------------------------------------+
+| label              | id | name           | note                                                         | required_by                                      |
++====================+====+================+==============================================================+==================================================+
+| ジョブテンプレート | 13 | fail-job       | Playbook: fail.yml                                           | deploy-wf                                        |
+| ジョブテンプレート | 11 | hello          | Playbook: hello.yml                                          | deploy-wf                                        |
+| ジョブテンプレート | 12 | site           | Playbook: site.yml                                           | deploy-wf                                        |
+| 組織               |  1 | Default        |                                                              | aap-playbooks, deploy-wf, fail-job, hello, site  |
+| プロジェクト       |  8 | aap-playbooks  | git https://gitlab-source.example.com/automation/aap-p… | deploy-wf, fail-job, hello, scm-inv-source, site |
+| インベントリ       |  2 | local-inv      | normal、ホスト 1 台                                          | deploy-wf, fail-job, hello, site                 |
+| インベントリ       |  3 | scm-inv        | normal、ホスト 1 台                                          | scm-inv-source                                   |
+| インベントリソース | 10 | scm-inv-source | scm                                                          | deploy-wf                                        |
+| 認証情報           |  3 | gitlab-src     | Source Control                                               | aap-playbooks                                    |
+| 認証情報           |  4 | linux-ssh      | Machine                                                      | fail-job, hello, site                            |
+| 実行環境           |  4 | custom-ee      | registry.redhat.io/ansible-automation-platform-25/ee-suppor… | site                                             |
+| スケジュール       |  6 | hello-daily    |                                                              | hello                                            |
++--------------------+----+----------------+--------------------------------------------------------------+--------------------------------------------------+
+```
+
+</details>
+
 - 表示形式が `table` のときは、ツリーと、種類ごとにまとめた一覧を出します。同じリソースが 2 回目以降に出てきたときは、中身を展開せず「上に展開済み」と表示します。
 - カスタムの認証情報タイプには「移行先で作り直しが必要」と注記します。
 - `csv` は種類ごとにまとめた一覧だけを、`json` はツリーと一覧の両方を出します。
@@ -856,6 +795,26 @@ python3 -m aapstats deps jt 19 --format csv -o deps.csv
 python3 -m aapstats --profile source sync
 python3 -m aapstats --profile source sync --since 2026-08-01 --kinds job,workflow_job,project_update
 ```
+
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source sync
+情報: 保存先: /home/user1/.local/share/aapstats/source.sqlite
+情報: job: 新しい履歴 12 件を取得します
+情報: workflow_job: 新しい履歴 1 件を取得します
+情報: API リクエスト数: 5
+■ 取得結果（保存先: /home/user1/.local/share/aapstats/source.sqlite）
++--------------+---------+-----------+-------+---------------------+---------------------+
+| kind         | fetched | refreshed | total | oldest              | newest              |
++==============+=========+===========+=======+=====================+=====================+
+| job          |      12 |         0 |    12 | 2026-12-07 16:25:59 | 2026-12-07 16:27:16 |
+| workflow_job |       1 |         0 |     1 | 2026-12-07 16:26:55 | 2026-12-07 16:26:55 |
++--------------+---------+-----------+-------+---------------------+---------------------+
+```
+
+</details>
 
 - 保存先の既定は、実行したユーザーの `~/.local/share/aapstats/<プロファイル名>.sqlite` です。履歴はユーザーごとに別のファイルになります。`--db` で変えられます。接続先ごとにファイルを分け、別の接続先の履歴が混ざりそうなときはエラーにします。
 - 初回は残っている履歴をすべて取得します。2 回目以降は、新しいジョブと、前回の時点で終わっていなかったジョブだけを取得します。
@@ -898,6 +857,44 @@ python3 -m aapstats --profile source stats --group-by month
 python3 -m aapstats --profile source stats --top 10
 python3 -m aapstats --profile source stats --format csv -o stats.csv --wide
 ```
+
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source stats
+■ 集計の条件
++---------------+--------------------------------------------------------------+
+| item          | value                                                        |
++===============+==============================================================+
+| host          | https://aap-source.example.com                          |
+| db            | /home/user1/.local/share/aapstats/so… |
+| last_sync     | 2026-12-08 03:41:33                                          |
+| kinds         | job, workflow_job                                            |
+| period_since  | 指定なし                                                     |
+| period_until  | 指定なし                                                     |
+| stored_oldest | 2026-12-07 16:25:59                                          |
+| stored_newest | 2026-12-07 16:27:16                                          |
+| first_job     | 2026-12-07 16:25:59                                          |
+| last_job      | 2026-12-07 16:27:16                                          |
+| job_count     | 13                                                           |
++---------------+--------------------------------------------------------------+
+
+■ テンプレートごとの統計
++---------------+-------------+--------------+------+------------+--------+--------------+-------------+---------------+------------------+-----------------+--------------+---------------------+------------------+
+| template_type | template    | organization | runs | successful | failed | success_rate | avg_elapsed | launch_manual | launch_scheduled | launch_workflow | manual_users | last_run            | template_deleted |
++===============+=============+==============+======+============+========+==============+=============+===============+==================+=================+==============+=====================+==================+
+| job_template  | hello       | Default      |    4 |          4 |      0 |       100.00 |        2.20 |             3 |                0 |               1 |            1 | 2026-12-07 16:27:08 | false            |
+| job_template  | site        | Default      |    3 |          3 |      0 |       100.00 |        2.50 |             2 |                0 |               1 |            1 | 2026-12-07 16:27:16 | false            |
+| job_template  | fail-job    | Default      |    2 |          0 |      2 |         0.00 |        2.20 |             2 |                0 |               0 |            1 | 2026-12-07 16:26:32 | false            |
+| job_template  | api-job     | Default      |    1 |          1 |      0 |       100.00 |        2.60 |             1 |                0 |               0 |            1 | 2026-12-07 16:26:43 | false            |
+| workflow      | deploy-wf   | Default      |    1 |          1 |      0 |       100.00 |       24.10 |             1 |                0 |               0 |            1 | 2026-12-07 16:26:55 | false            |
+| job_template  | scm-inv-job | Default      |    1 |          1 |      0 |       100.00 |        2.50 |             1 |                0 |               0 |            1 | 2026-12-07 16:26:49 | false            |
+| job_template  | survey-job  | Default      |    1 |          1 |      0 |       100.00 |        2.20 |             1 |                0 |               0 |            1 | 2026-12-07 16:26:38 | false            |
++---------------+-------------+--------------+------+------------+--------+--------------+-------------+---------------+------------------+-----------------+--------------+---------------------+------------------+
+```
+
+</details>
 
 - 既定はテンプレートごとの統計です。実行回数、結果の内訳と成功率、実行時間（平均・最大・合計）、起動方法の内訳（手動、スケジュール、ワークフロー、再実行、コールバック、Webhook）、手動で実行したユーザー数、期間内の初回・最終の実行日時を出します。
 - 削除済みのテンプレートの履歴は、起動した時点のテンプレート名で集計し、`template_deleted` を `true` にします。
@@ -992,6 +989,35 @@ python3 -m aapstats --profile source report --format csv --lang ja -o 判断シ�
 python3 -m aapstats --profile source report --format csv --lang ja --decisions 判断シート.csv -o 判断シート_2回目.csv
 ```
 
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source report --format csv --lang ja -o 判断シート.csv
+情報: 取得しています: job_templates, workflow_job_templates, workflow_job_template_nodes, schedules, projects, inventories, inventory_sources, credentials, credential_types, execution_environments, organizations, teams, role_team_assignments, gateway_teams, authenticator_maps
+警告: 残っているジョブ履歴は 0 日分で、判定の 90 日に足りません。実行の有無はテンプレートの最終実行日時（last_job_run）で判定しますが、「すべて失敗」の判定と実行回数は、残っている 0 日分だけで数えます
+情報: 直近 90 日に実行されたテンプレート 7 件の成功・失敗を数えています
+情報: 取得しています: authenticators
+情報: リソース: 28 件（API リクエスト数 48）
+情報: 結果を保存しました: /opt/aapstats/判断シート.csv
+```
+
+判断シート（全 28 行、30 列）のうち、主な行と列の抜粋です。「判断」「判断の理由」「判断者」は、人が書き込む列です（「自動」の行は書き込み不要）。
+
+| リソースの種類 | 名前 | 判断のしかた | 判断 | 判断の理由 | 判断者 | ツールの提案 | 提案の理由 |
+|---|---|---|---|---|---|---|---|
+| ジョブテンプレート | hello | 人が判断 |   |   |   | 移行対象 | 直近 90 日以内に実行されている（最終: 2026-12-07） |
+| ジョブテンプレート | fail-job | 人が判断 |   |   |   | 要確認 | 直近 90 日の実行がすべて失敗している（2 回） |
+| ジョブテンプレート | legacy-job | 人が判断 |   |   |   | 移行不要候補 | 一度も実行されていない。どこからも呼ばれていない |
+| ワークフロー | deploy-wf | 人が判断 |   |   |   | 移行対象 | 直近 90 日以内に実行されている（最終: 2026-12-07） |
+| プロジェクト | aap-playbooks | 自動 | 自動 |   |   | 移行対象 | 移行対象のインベントリソース・ジョブテンプレート・ワークフロー（api-job、deploy-wf、hello ほか 4 件）から使われている |
+| 認証情報 | unused-cred | 人が判断 |   |   |   | 移行不要候補 | どこからも使われていない |
+| 認証情報 | linux-ssh | 自動 | 自動 |   |   | 移行対象 | 移行対象のジョブテンプレート（api-job、hello、scm-inv-job ほか 2 件）から使われている |
+| チーム | ops | 人が判断 |   |   |   | 移行対象 | 認証のマッピング（LDAP など）で使われている |
+| Authentication Method | corp-ldap | 人が判断 |   |   |   | 提案なし | 使われ方を自動では判断できないため、人が判断する |
+
+</details>
+
 **判断シートの書き方**
 
 Excel で開き、「判断のしかた」が「人が判断」の行に、次の 3 つの列を書き込みます。書き終えたら、CSV のまま保存します（「CSV UTF-8」でも「CSV（コンマ区切り）」でも読めます）。
@@ -1082,6 +1108,62 @@ Excel で開き、「判断のしかた」が「人が判断」の行に、次�
 python3 -m aapstats --profile source plan --decisions 判断シート.csv --lang ja
 ```
 
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source plan --decisions 判断シート.csv --lang ja
+情報: 取得しています: job_templates, workflow_job_templates, workflow_job_template_nodes, schedules, projects, inventories, inventory_sources, credentials, credential_types, execution_environments, organizations, teams, role_team_assignments, gateway_teams, authenticator_maps
+情報: 取得しています: authenticators
+情報: 問題はありません。移行するリソースは 21 件です。この内容で export できます
+■ サマリー
++-----------------------+------------+----------------+--------------+------------+------------------------+
+| 種類                  | 移行する数 | 人が移行と判断 | 依存で含める | 移行しない | 使われないため含めない |
++=======================+============+================+==============+============+========================+
+| 組織                  |          1 |              0 |            1 |          0 |                      0 |
+| 認証情報タイプ        |          1 |              0 |            1 |          0 |                      0 |
+| 認証情報              |          3 |              0 |            3 |          1 |                      1 |
+| 実行環境              |          2 |              1 |            1 |          0 |                      1 |
+| プロジェクト          |          1 |              0 |            1 |          0 |                      2 |
+| インベントリ          |          2 |              0 |            2 |          1 |                      1 |
+| インベントリソース    |          1 |              0 |            1 |          0 |                      0 |
+| ジョブテンプレート    |          6 |              6 |            0 |          2 |                      0 |
+| ワークフロー          |          1 |              1 |            0 |          0 |                      0 |
+| スケジュール          |          1 |              0 |            1 |          0 |                      0 |
+| チーム                |          1 |              1 |            0 |          0 |                      0 |
+| Authentication Method |          1 |              1 |            0 |          1 |                      0 |
++-----------------------+------------+----------------+--------------+------------+------------------------+
+
+■ 移行するリソース（21 件）
++-----------------------+----+-------------------------------+-------------------------------------------------------------+
+| 種類                  | ID | 名前                          | 理由                                                        |
++=======================+====+===============================+=============================================================+
+| 組織                  |  1 | Default                       | 移行する aap-playbooks、api-job、deploy-wf ほか 6 件 が使う |
+| 認証情報タイプ        | 32 | api-token-type                | 移行する api-cred が使う                                    |
+| 認証情報              |  5 | api-cred                      | 移行する api-job が使う                                     |
+| 認証情報              |  3 | gitlab-src                    | 移行する aap-playbooks が使う                               |
+| 認証情報              |  4 | linux-ssh                     | 移行する api-job、fail-job、hello ほか 3 件 が使う          |
+| 実行環境              |  1 | Minimal execution environment | 人が移行と判断（判断者: 検証）                              |
+| 実行環境              |  4 | custom-ee                     | 移行する site が使う                                        |
+| プロジェクト          |  8 | aap-playbooks                 | 移行する api-job、deploy-wf、fail-job ほか 5 件 が使う      |
+| インベントリ          |  2 | local-inv                     | 移行する api-job、deploy-wf、fail-job ほか 3 件 が使う      |
+| インベントリ          |  3 | scm-inv                       | 移行する scm-inv-job、scm-inv-source が使う                 |
+| インベントリソース    | 10 | scm-inv-source                | 移行する deploy-wf、scm-inv が使う                          |
+| ジョブテンプレート    | 16 | api-job                       | 人が移行と判断（判断者: 検証）                              |
+| ジョブテンプレート    | 13 | fail-job                      | 人が移行と判断（判断者: 検証）。移行する deploy-wf が使う   |
+| ジョブテンプレート    | 11 | hello                         | 人が移行と判断（判断者: 検証）。移行する deploy-wf が使う   |
+| ジョブテンプレート    | 17 | scm-inv-job                   | 人が移行と判断（判断者: 検証）                              |
+| ジョブテンプレート    | 12 | site                          | 人が移行と判断（判断者: 検証）。移行する deploy-wf が使う   |
+| ジョブテンプレート    | 15 | survey-job                    | 人が移行と判断（判断者: 検証）                              |
+| ワークフロー          | 18 | deploy-wf                     | 人が移行と判断（判断者: 検証）                              |
+| スケジュール          |  6 | hello-daily                   | 移行する hello が使う                                       |
+| チーム                |  1 | ops                           | 人が移行と判断（判断者: 検証）                              |
+| Authentication Method |  2 | corp-ldap                     | 人が移行と判断（判断者: 検証）                              |
++-----------------------+----+-------------------------------+-------------------------------------------------------------+
+```
+
+</details>
+
 結果は次の 3 つの表で出ます。
 
 | 表 | 内容 |
@@ -1126,6 +1208,86 @@ python3 -m aapstats --profile source plan --decisions 組織A.csv --decisions �
 ```
 python3 -m aapstats --profile source export --decisions 判断シート.csv --output-dir export/
 ```
+
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source export --decisions 判断シート.csv --output-dir export/
+情報: 取得しています: job_templates, workflow_job_templates, workflow_job_template_nodes, schedules, projects, inventories, inventory_sources, credentials, credential_types, execution_environments, organizations, teams, role_team_assignments, gateway_teams, authenticator_maps
+情報: 取得しています: authenticators
+警告: 認証情報 gitlab-src は組織に属していません（移行元では作成者の個人の持ち物）。移行先で作るには持ち主（ユーザー、チーム、組織）が必要なため、適用するときに持ち主を決めてください
+警告: テンプレート survey-job のサーベイの質問「管理パスワード」はパスワードの既定値を持っています。値は書き出さないため、移行先で入れ直してください
+情報: 書き出しました: /opt/aapstats/export（ファイルの権限は 600）。秘密の値は vault_template.yml を元に Vault で入れてください
+■ 書き出したファイル（/opt/aapstats/export）
++-------------------------------+-----------------------------------------------------------+------------------------------------------+-------+
+| file                          | variable                                                  | module                                   | count |
++===============================+===========================================================+==========================================+=======+
+| 01_organizations.yml          | aap_organizations                                         | ansible.platform.organization            |     1 |
+| 02_teams.yml                  | aap_teams                                                 | ansible.platform.team                    |     1 |
+| 03_credential_types.yml       | aap_credential_types                                      | ansible.controller.credential_type       |     1 |
+| 04_credentials.yml            | aap_credentials                                           | ansible.controller.credential            |     3 |
+| 05_execution_environments.yml | aap_execution_environments                                | ansible.controller.execution_environment |     2 |
+| 06_organization_settings.yml  | aap_organization_settings                                 | ansible.controller.organization          |     1 |
+| 07_projects.yml               | aap_projects                                              | ansible.controller.project               |     1 |
+| 08_inventories.yml            | aap_inventories                                           | ansible.controller.inventory             |     2 |
+| 09_inventory_sources.yml      | aap_inventory_sources                                     | ansible.controller.inventory_source      |     1 |
+| 10_hosts.yml                  | aap_hosts                                                 | ansible.controller.host                  |     1 |
+| 11_groups.yml                 | aap_groups                                                | ansible.controller.group                 |     1 |
+| 12_job_templates.yml          | aap_job_templates                                         | ansible.controller.job_template          |     6 |
+| 13_workflow_job_templates.yml | aap_workflow_job_templates                                | ansible.controller.workflow_job_template |     1 |
+| 14_schedules.yml              | aap_schedules                                             | ansible.controller.schedule              |     1 |
+| 15_team_roles.yml             | aap_team_roles                                            | （適用時に ID を引く）                   |     1 |
+| 16_authenticators.yml         | aap_authenticators                                        | ansible.platform.authenticator           |     1 |
+| 17_authenticator_maps.yml     | aap_authenticator_maps                                    | ansible.platform.authenticator_map       |     1 |
+| vault_template.yml            | vault_credentials / vault_authenticators                  | （秘密の値のひな形）                     |     4 |
+| mapping_values.yml            | scm_urls / execution_environment_images / instance_groups | （置き換えの対応表の材料）               |     3 |
+| manifest.yml                  |                                                           | （判断の記録）                           |    15 |
++-------------------------------+-----------------------------------------------------------+------------------------------------------+-------+
+
+■ 確かめてほしいこと（2 件）
++-------------------------------------------------------------+
+| message                                                     |
++=============================================================+
+| 認証情報 gitlab-src は組織に属していません（移行元では作成… |
+| テンプレート survey-job のサーベイの質問「管理パスワード」… |
++-------------------------------------------------------------+
+```
+
+書き出した `12_job_templates.yml` の先頭です。
+
+```yaml
+# aapstats 0.1.0 export
+# 移行元: https://aap-source.example.com
+# 書き出した日時: 2026-12-07T18:42:10Z
+# モジュール: ansible.controller.job_template
+# 件数: 6
+---
+aap_job_templates:
+  - name: "hello"
+    organization: "Default"
+    description: "毎日の動作確認"
+    project: "aap-playbooks"
+    inventory: "local-inv"
+    credentials:
+      - "linux-ssh"
+    job_type: "run"
+    playbook: "hello.yml"
+    forks: 0
+    verbosity: 0
+    timeout: 0
+    use_fact_cache: false
+    become_enabled: false
+    diff_mode: false
+    allow_simultaneous: false
+    job_slice_count: 1
+    force_handlers: false
+    prevent_instance_group_fallback: false
+    survey_enabled: false
+  ...
+```
+
+</details>
 
 - 書き出し先は、空のディレクトリか、まだないディレクトリを指定します。空でないディレクトリに上書きするときは `--force` を付けます。
 - ファイルの権限は 600、ディレクトリの権限は 700 にします。認証情報の秘密でない入力値（ユーザー名や接続先など）を含むためです。
@@ -1189,6 +1351,44 @@ python3 -m aapstats --profile source gitlab-export --aap-export export/ --projec
 python3 -m aapstats --profile source gitlab-export --all --output-dir gitlab/
 ```
 
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats --profile source gitlab-export --aap-export export/ --project docs/onboarding --project platform/ci-templates --output-dir gitlab/
+情報: 書き出しています: automation/aap-playbooks
+情報: 書き出しています: docs/onboarding
+情報: 書き出しています: platform/ci-templates
+情報: 書き出しました: /opt/aapstats/gitlab（ファイルの権限は 600）
+■ 書き出した定義（/opt/aapstats/gitlab）
++---------------+-------+
+| item          | value |
++===============+=======+
+| users         |     9 |
+| groups        |     3 |
+| group_members |     7 |
+| projects      |     3 |
++---------------+-------+
+
+■ プロジェクト
++--------------------------+--------------------------+---------------------+------------------------------------------+
+| path                     | reason                   | export              | bundle                                   |
++==========================+==========================+=====================+==========================================+
+| automation/aap-playbooks | AAP のプロジェクトが使う | 成功（7029 バイト） | 成功（2156 バイト、ブランチとタグ 3 個） |
+| docs/onboarding          | 指定                     | 成功（3192 バイト） | 成功（738 バイト、ブランチとタグ 2 個）  |
+| platform/ci-templates    | 指定                     | 成功（3399 バイト） | 成功（981 バイト、ブランチとタグ 2 個）  |
++--------------------------+--------------------------+---------------------+------------------------------------------+
+
+■ 確かめてほしいこと（1 件）
++-------------------------------------------------------------+
+| message                                                     |
++=============================================================+
+| 公開メールアドレス（Public email）が空のユーザーがいます。… |
++-------------------------------------------------------------+
+```
+
+</details>
+
 - 接続先とトークンは、プロファイルの `gitlab_url` と `gitlab_token_file` に書きます。トークンは、GitLab の**管理者**のもの（スコープ `api`、`read_repository`）が必要です。ユーザーのメールアドレスを読むことと、プロジェクトのエクスポートに、管理者の権限が要るためです。
 - 対象のプロジェクトは、`--aap-export`（`aapstats export` の書き出し先。AAP のプロジェクトが使うリポジトリ）、`--project`（パスを指定。複数可）、`--all`（すべて）を組み合わせて選びます。
 - ファイルの権限は 600、ディレクトリの権限は 700 にします。
@@ -1219,6 +1419,270 @@ python3 -m aapstats --profile source gitlab-export --all --output-dir gitlab/
 - git bundle を作るには、`git` コマンドが必要です。git に渡すトークンは、コマンドの引数に載せず、環境変数で渡します。
 - Webhook のシークレットトークンは、GitLab の API が返さないため書き出しません。移行先で設定し直してください。
 - GitLab のエクスポートの回数の制限に当たったときは、待ってから再試行します。
+
+</details>
+
+## 任意の設定
+
+### root 権限がない場合はホームに置く
+
+<details>
+<summary>手順を表示</summary>
+
+root 権限がなく、`/opt` や `/etc` にディレクトリを作れない場合は、すべてを自分のホームに置きます。設定ファイルを既定の場所（`~/.config/aapstats/config.ini`）に置くので、`AAPSTATS_CONFIG` の指定は要りません。
+
+| もの | 置き場所 |
+|---|---|
+| 資材 | `~/aapstats` |
+| 設定ファイル | `~/.config/aapstats/config.ini` |
+| AAP のトークン | `~/.config/aapstats/source.token` |
+| ジョブ履歴 | `~/.local/share/aapstats/source.sqlite` |
+
+この置き方では、設定とトークンを自分だけが読めるようにします（権限 600）。ほかのユーザーと共有はしません。ほかのユーザーも使う場合は、各自が同じ手順で自分のホームに置きます。
+
+**1. 資材を置く**（手順 2 の代わり）
+
+```
+unzip -q aap_stats-main.zip -d ~
+mv ~/aap_stats-main ~/aapstats
+```
+
+**2. 設定ファイルを置く**（手順 4 の代わり）
+
+```
+mkdir -p -m 700 ~/.config/aapstats
+install -m 600 ~/aapstats/config.ini.example ~/.config/aapstats/config.ini
+vi ~/.config/aapstats/config.ini
+```
+
+`host` に接続先を、`token_file` にトークンのファイルを書きます。自分だけが読む設定なので、`~` を使って書けます。
+
+```
+[source]
+host = https://aap-source.example.com
+token_file = ~/.config/aapstats/source.token
+```
+
+**3. トークンを保存する**（手順 5 の代わり）
+
+```
+install -m 600 /dev/null ~/.config/aapstats/source.token
+read -rs AAPTOK && printf '%s' "$AAPTOK" > ~/.config/aapstats/source.token && unset AAPTOK
+```
+
+**4. 実行する**（手順 6 の代わり）
+
+```
+cd ~/aapstats
+python3 -m aapstats --profile source info
+```
+
+**エイリアスと cron の書き方**
+
+資材の場所が `~/aapstats` になり、`AAPSTATS_CONFIG` が要らなくなります。
+
+```
+# エイリアス（~/.bashrc に追加）
+alias aapstats='PYTHONPATH=$HOME/aapstats python3 -m aapstats'
+
+# cron（crontab -e で追加）
+0 2 * * * PYTHONPATH=$HOME/aapstats /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
+```
+
+</details>
+
+### グループでトークンを読めるユーザーを絞る
+
+<details>
+<summary>手順を表示</summary>
+
+ツールが動くために必要なのは、実行したユーザーが設定ファイルとトークンのファイルを読めることだけです。グループは必須ではありません。グループを作るかどうかで、トークンを読めるユーザーの範囲が変わります。
+
+| | トークンを読めるユーザー | 設定ファイルとトークンの権限 |
+|---|---|---|
+| グループを作らない（手順 4・5 のとおり） | **サーバーにログインできる全ユーザー** | 644（全ユーザーが読める） |
+| グループを作る（この手順） | グループに入れたユーザーだけ | 640（持ち主の root とグループだけが読める） |
+
+グループを作らない場合、このツールを使わないユーザーも AAP のトークンを読めるようになり、そのトークンで AAP の API を読めます。サーバーにログインできるのが、ツールを使ってよい人だけであれば、グループを作らなくても問題ありません。そうでなければ、グループを作ることを勧めます。
+
+**グループを作る**
+
+グループへの追加は、そのユーザーが次にログインしたときから有効になります。
+
+```
+sudo groupadd aapstats
+sudo usermod -aG aapstats <ユーザー名>    # ツールを使うユーザーごとに実行する
+```
+
+**設定ファイルを置く（手順 4 の代わり）**
+
+```
+sudo install -d -m 750 -g aapstats /etc/aapstats
+sudo install -m 640 -g aapstats /opt/aapstats/config.ini.example /etc/aapstats/config.ini
+sudo vi /etc/aapstats/config.ini
+```
+
+**トークンを保存する（手順 5 の代わり）**
+
+先に権限 640 の空のファイルを作ってから書き込みます。トークンを書き込んでから権限を変えると、その間だけ他のユーザーにも読める状態になるためです。
+
+```
+sudo install -m 640 -g aapstats /dev/null /etc/aapstats/source.token
+read -rs AAPTOK && printf '%s' "$AAPTOK" | sudo tee /etc/aapstats/source.token > /dev/null && unset AAPTOK
+```
+
+すでに手順 4・5 で置いたファイルを絞る場合は、権限を変えます。
+
+```
+sudo chgrp aapstats /etc/aapstats /etc/aapstats/*
+sudo chmod 750 /etc/aapstats
+sudo chmod 640 /etc/aapstats/*
+```
+
+</details>
+
+### エイリアスでどこからでも実行する
+
+<details>
+<summary>手順を表示</summary>
+
+エイリアスを登録すると、どのディレクトリからでも `aapstats` だけで実行できます。
+
+```
+echo "alias aapstats='PYTHONPATH=/opt/aapstats python3 -m aapstats'" >> ~/.bashrc
+source ~/.bashrc
+aapstats --help
+```
+
+エイリアスを使うときは、次の 2 点に注意してください。
+
+- エイリアスが効くのは、ログインして手でコマンドを打つときだけです。シェルスクリプト、cron、`sudo` の後ろでは効きません。cron での書き方は「[cron で定期実行する](#cron-で定期実行する)」を参照してください。
+- `-o` で保存するファイルは、資材のディレクトリではなく、コマンドを実行したディレクトリに作られます。
+
+</details>
+
+### cron で定期実行する
+
+<details>
+<summary>手順を表示</summary>
+
+AAP 側の古いジョブ履歴は、保持期間（初期値は 120 日）を過ぎると削除されます。`sync` を cron で毎晩実行しておくと、削除される前の履歴を手元に残し続けられます。
+
+cron では、エイリアスと `~/.bashrc` が使えません。そのため、共通の設定ファイルの場所（`AAPSTATS_CONFIG`）と資材の場所を、cron の行の中で指定します。書き方は次の 2 通りです。どちらも、`crontab -e` で各ユーザーの crontab に書きます。
+
+**書き方 1：資材のディレクトリに移動してから実行する**
+
+```
+# 毎日 2:00 に、移行元の履歴を取得する
+0 2 * * * cd /opt/aapstats && AAPSTATS_CONFIG=/etc/aapstats/config.ini /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
+```
+
+**書き方 2：移動せず、フルパスで実行する**
+
+`PYTHONPATH` で資材の場所を指定すると、ディレクトリを移動しなくても実行できます。
+
+```
+# 毎日 2:00 に、移行元の履歴を取得する
+0 2 * * * AAPSTATS_CONFIG=/etc/aapstats/config.ini PYTHONPATH=/opt/aapstats /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
+
+# 毎週月曜 7:00 に、移行判定の CSV を日付入りのファイル名で保存する
+0 7 * * 1 AAPSTATS_CONFIG=/etc/aapstats/config.ini PYTHONPATH=/opt/aapstats /usr/bin/python3 -m aapstats --profile source report --format csv -o $HOME/aapstats/report-$(date +\%Y\%m\%d).csv >> $HOME/aapstats-report.log 2>&1
+```
+
+共通の値を crontab の先頭に書いておくと、各行を短くできます。
+
+```
+AAPSTATS_CONFIG=/etc/aapstats/config.ini
+PYTHONPATH=/opt/aapstats
+
+0 2 * * * /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
+```
+
+**cron で気をつけること**
+
+- **`python3` はフルパスで書きます。** cron の `PATH` は最小限（`/usr/bin:/bin`）です。`python3` の場所は `command -v python3` で確かめられます。RHEL では `/usr/bin/python3` です。
+- **`%` は `\%` と書きます。** crontab では `%` が改行の意味になるためです。上の例の `date +\%Y\%m\%d` がこれに当たります。
+- **`-o` の保存先は絶対パスで書きます。** 書き方 1 で相対パスにすると、資材のディレクトリ（`/opt/aapstats`）に保存しようとして失敗します。一般ユーザーは、資材のディレクトリに書き込めないためです。保存先のディレクトリ（上の例では `$HOME/aapstats`）は、先に作っておきます。
+- **ログを残します。** 上の例のように `>> ログファイル 2>&1` を付けると、進捗とエラーが残ります。
+- **`sync` の二重起動を防ぎます。** 初回の `sync` は長くかかることがあります。前の `sync` が終わる前に次が始まらないよう、`flock -n` を前に付けておくと安全です。次の例は、crontab の先頭に `AAPSTATS_CONFIG` と `PYTHONPATH` を書いた場合の形です。
+
+```
+0 2 * * * flock -n $HOME/.aapstats-sync.lock /usr/bin/python3 -m aapstats --profile source sync >> $HOME/aapstats-sync.log 2>&1
+```
+
+</details>
+
+### 資材を更新する
+
+<details>
+<summary>手順を表示</summary>
+
+新しい zip を展開し、`/opt/aapstats` を置き換えます。設定ファイル（`/etc/aapstats`）と各ユーザーのジョブ履歴（`~/.local/share/aapstats`）は資材のディレクトリの外にあるため、置き換えても消えません。
+
+```
+sudo unzip -q aap_stats-main.zip -d /tmp
+sudo rm -rf /opt/aapstats.old && sudo mv /opt/aapstats /opt/aapstats.old
+sudo mv /tmp/aap_stats-main /opt/aapstats
+```
+
+</details>
+
+### 設定ファイルに書ける項目
+
+<details>
+<summary>一覧を表示</summary>
+
+設定ファイルのプロファイル（`[source]` など）に書ける項目です。コマンドのオプションで指定した値が、設定ファイルより優先します。設定ファイルにない項目は、環境変数から読みます。
+
+| 項目 | 内容 | 既定 | 対応するオプション / 環境変数 |
+|---|---|---|---|
+| `host` | 接続先の URL | （必須） | `--host` / `AAP_HOST` |
+| `token_file` | トークンを保存したファイル。共有する設定では絶対パスで書く | なし | `AAP_TOKEN_FILE` |
+| `token` | トークンそのもの。ファイルに分けられないとき用で、勧めない | なし | `AAP_TOKEN` |
+| `username` / `password` | トークンの代わりに、ユーザー名とパスワードで認証する | なし | `AAP_USERNAME` / `AAP_PASSWORD` |
+| `password_file` | パスワードを保存したファイル | なし | `AAP_PASSWORD_FILE` |
+| `verify_ssl` | `false` で証明書の検証をしない | `true` | `--insecure` / `AAP_VERIFY_SSL` |
+| `ca_file` | 社内 CA の証明書ファイル | なし | `--ca-file` / `AAP_CA_FILE` |
+| `api_version` | API の構成（`auto`、`gateway`、`legacy`） | `auto` | `--api-version` / `AAP_API_VERSION` |
+| `timezone` | 日時を表示するタイムゾーン | `Asia/Tokyo` | `--tz` / `AAP_TIMEZONE` |
+| `timeout` | 1 回の問い合わせを待つ秒数 | 60 | `--timeout` / `AAP_TIMEOUT` |
+| `max_workers` | 同時に送る問い合わせの数 | 4 | `--max-workers` / `AAP_MAX_WORKERS` |
+| `request_interval` | 問い合わせの最小間隔の秒数 | 0 | `--request-interval` / `AAP_REQUEST_INTERVAL` |
+| `unused_days` | `report` で未使用とみなす日数 | 90 | `--unused-days` / `AAP_UNUSED_DAYS` |
+| `gitlab_url` | `gitlab-export` で読む GitLab の URL | なし | `AAP_GITLAB_URL` |
+| `gitlab_token_file` | GitLab の管理者のトークンを保存したファイル | なし | `AAP_GITLAB_TOKEN_FILE` |
+| `gitlab_token` | GitLab のトークンそのもの。ファイルに分けられないとき用で、勧めない | なし | `AAP_GITLAB_TOKEN` |
+
+トークンとユーザー名・パスワードの両方を書いた場合は、トークンを使います。
+
+</details>
+
+### 環境変数で指定する
+
+<details>
+<summary>一覧を表示</summary>
+
+設定ファイルの代わりに、環境変数で指定することもできます。
+
+| 環境変数 | 内容 |
+|---|---|
+| `AAPSTATS_CONFIG` | 設定ファイルのパス（既定: `~/.config/aapstats/config.ini`） |
+| `AAPSTATS_DATA_DIR` | ジョブ履歴の保存先のディレクトリ（既定: `~/.local/share/aapstats`） |
+| `AAP_HOST` | 接続先の URL |
+| `AAP_TOKEN` / `AAP_TOKEN_FILE` | トークン / トークンを保存したファイル |
+| `AAP_USERNAME` / `AAP_PASSWORD` | ユーザー名 / パスワード |
+| `AAP_PASSWORD_FILE` | パスワードを保存したファイル |
+| `AAP_VERIFY_SSL` | `false` で証明書の検証を無効にする |
+| `AAP_CA_FILE` | CA 証明書のファイル |
+| `AAP_API_VERSION` | API の構成（`auto`、`gateway`、`legacy`） |
+| `AAP_TIMEZONE` | 日時を表示するタイムゾーン |
+| `AAP_TIMEOUT` / `AAP_MAX_WORKERS` / `AAP_REQUEST_INTERVAL` | 問い合わせの待ち時間 / 同時に送る数 / 最小間隔 |
+| `AAP_UNUSED_DAYS` | `report` で未使用とみなす日数 |
+| `AAP_GITLAB_URL` / `AAP_GITLAB_TOKEN_FILE` / `AAP_GITLAB_TOKEN` | `gitlab-export` で読む GitLab の URL / トークンのファイル / トークン |
+
+各項目の意味と既定値は「[設定ファイルに書ける項目](#設定ファイルに書ける項目)」を参照してください。
+
+パスワードとトークンは、シェルの履歴に残らないよう、コマンドの引数では受け取りません。
 
 </details>
 

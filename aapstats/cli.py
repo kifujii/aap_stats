@@ -150,12 +150,12 @@ def build_parser():
 
     p_report = sub.add_parser(
         "report",
-        help="テンプレートと関連リソースを「移行対象・要確認・移行不要候補」に分類する",
-        description="テンプレートを最終実行日時と参照関係で「移行対象・要確認・移行不要候補」に分類し、"
-        "その結果を関連リソース（プロジェクト、インベントリ、認証情報、認証情報タイプ、実行環境、チーム）に広げます。"
-        "ツールが出すのは候補です。移行するかどうかは人が決めてください。",
-        epilog="例:\n  aapstats --profile source report\n  aapstats --profile source report --format csv -o report.csv\n"
-        "  aapstats --profile source report --unused-days 180 --only unneeded,review",
+        help="移行するかどうかを人が判断するための判断シートを出す",
+        description="ジョブテンプレート、ワークフロー、関連リソース、チーム、Authentication Method を 1 行ずつ並べ、"
+        "判断の材料（最終実行日時、実行回数、使っているものなど）と「ツールの提案」を付けた判断シートを出します。"
+        "移行するかどうかは、人が判断シートに書き込みます。",
+        epilog="例:\n  aapstats --profile source report --format csv --lang ja -o 判断シート.csv\n"
+        "  aapstats --profile source report --format csv --lang ja --decisions 判断シート.csv -o 判断シート_2回目.csv",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     report_cmd.add_arguments(p_report)
