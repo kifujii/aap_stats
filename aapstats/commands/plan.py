@@ -1,0 +1,94 @@
+"""aapstats plan: 判断シートを取り込み、移行計画を確かめる（R12-5）。
+
+人の判断を取り込み、移行するリソースの一覧と、それぞれを移行する理由を出す。
+判断の漏れ、書き方の誤り、矛盾があれば一覧で知らせ、終了コード 3 で終わる。
+export は、この計画に問題がないときだけ書き出す。
+
+出力:
+- table: 判断の取り込み結果のサマリー、問題の一覧、移行するリソースの一覧
+- csv  : 移行するリソースの一覧と問題の一覧（section 列で区別）
+- json : {"summary": [...], "problems": [...], "resources": [...], "skipped": [...]}
+"""
+
+import logging
+
+from ..decisions import read_sheets
+from ..errors import EXIT_DECISIONS, EXIT_OK
+from ..plan import KIND_LABEL, KIND_ORDER, LEVEL_LABEL, compute, reason_text
+from ..report import TYPE_LABEL
+
+log = logging.getLogger("aapstats")
+
+RESOURCE_COLUMNS = ["kind_label", "id", "name", "reason"]
+PROBLEM_COLUMNS = ["level", "kind_label", "id", "name", "message", "where"]
+SUMMARY_COLUMNS = ["kind_label", "migrate_total", "migrate_by_human", "migrate_by_dependency", "skipped", "unused_auto"]
+
+
+def build_rows(plan):
+    resources = []
+    for (kind, oid), inc in sorted(plan.included.items(), key=lambda kv: (KIND_ORDER.index(kv[0][0]) if kv[0][0] in KIND_ORDER else 99, kv[1].name or "")):
+        resources.append({"kind": kind, "kind_label": KIND_LABEL.get(kind, kind), "id": oid, "name": inc.name, "by_human": inc.by_human, "reason": reason_text(inc)})
+    problems = [
+        {
+            "level": LEVEL_LABEL[p.level],
+            "level_code": p.level,
+            "kind": p.resource_type,
+            "kind_label": KIND_LABEL.get(p.resource_type, p.resource_type or ""),
+            "id": p.id,
+            "name": p.name,
+            "message": p.message,
+            "where": p.where,
+        }
+        # 判断シートを上から直していけるよう、エラーを先に、判断シートの行の順に並べる
+        for p in sorted(plan.problems, key=lambda p: (p.level != "error", p.file == "", p.file, p.line, KIND_ORDER.index(p.resource_type) if p.resource_type in KIND_ORDER else 99, p.name or ""))
+    ]
+    summary = []
+    for kind in KIND_ORDER:
+        inc = [r for r in resources if r["kind"] == kind]
+        skipped = [s for s in plan.skipped if s["resource_type"] == kind]
+        unused = [u for u in plan.unused_auto if u["resource_type"] == kind]
+        if not (inc or skipped or unused):
+            continue
+        summary.append(
+            {
+                "kind_label": KIND_LABEL[kind],
+                "migrate_total": len(inc),
+                "migrate_by_human": sum(1 for r in inc if r["by_human"]),
+                "migrate_by_dependency": sum(1 for r in inc if not r["by_human"]),
+                "skipped": len(skipped),
+                "unused_auto": len(unused),
+            }
+        )
+    skipped = [
+        {"kind_label": TYPE_LABEL.get(s["resource_type"], s["resource_type"]), "id": s["id"], "name": s["name"], "reason": s.get("decision_reason", ""), "decided_by": s.get("decided_by", "")}
+        for s in plan.skipped
+    ]
+    return summary, problems, resources, skipped
+
+
+def run(client, args, renderer):
+    sheet = read_sheets(args.decisions, TYPE_LABEL)
+    plan = compute(client, sheet, client.settings.unused_days)
+    summary, problems, resources, skipped = build_rows(plan)
+
+    if renderer.fmt == "json":
+        import json
+
+        json.dump({"summary": summary, "problems": problems, "resources": resources, "skipped": skipped}, renderer.out, ensure_ascii=False, indent=2, default=str)
+        renderer.out.write("\n")
+    else:
+        sections = [("summary", "■ サマリー", summary, SUMMARY_COLUMNS)]
+        if problems:
+            sections.append(("problems", f"■ 問題（エラー {len(plan.errors)} 件、警告 {len(problems) - len(plan.errors)} 件）", problems, PROBLEM_COLUMNS))
+        sections.append(("resources", f"■ 移行するリソース（{len(resources)} 件）", resources, RESOURCE_COLUMNS))
+        renderer.document(sections)
+
+    if plan.errors:
+        log.error("判断シートに問題が %d 件あります。直してから、もう一度 plan を実行してください（export はこの状態では書き出しません）", len(plan.errors))
+        return EXIT_DECISIONS
+    log.info("問題はありません。移行するリソースは %d 件です。この内容で export できます", len(resources))
+    return EXIT_OK
+
+
+def add_arguments(parser):
+    parser.add_argument("--decisions", action="append", required=True, metavar="CSV", help="判断を書き込んだ判断シート（複数指定可）")

@@ -36,8 +36,11 @@ def wf(i, name, last=None):
     return {"id": i, "name": name, "last_job_run": last, "organization": 1, "summary_fields": {"organization": {"name": "Org1"}}}
 
 
+_node_ids = iter(range(1000, 2000))
+
+
 def node(wf_id, ujt):
-    return {"workflow_job_template": wf_id, "unified_job_template": ujt}
+    return {"id": next(_node_ids), "workflow_job_template": wf_id, "unified_job_template": ujt}
 
 
 TEMPLATES = [
@@ -77,8 +80,8 @@ def routes():
         BASE + "workflow_job_template_nodes/": page(NODES),
         BASE + "schedules/": page(
             [
-                {"name": "nightly", "unified_job_template": 12, "enabled": True},
-                {"name": "off", "unified_job_template": 13, "enabled": False},
+                {"id": 201, "name": "nightly", "unified_job_template": 12, "enabled": True},
+                {"id": 202, "name": "off", "unified_job_template": 13, "enabled": False},
             ]
         ),
         BASE + "projects/": page(
