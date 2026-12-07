@@ -51,6 +51,8 @@ class Settings:
     request_interval: float = 0.0
     profile: Optional[str] = None
     unused_days: int = 90  # report の判定日数（R5-5）
+    gitlab_url: Optional[str] = None  # gitlab-export の接続先（R21-1）
+    gitlab_token: Optional[str] = field(default=None, repr=False)
 
     @property
     def verify(self):
@@ -125,6 +127,14 @@ def load_settings(args, require_auth=True) -> Settings:
         return env.get(env_key) or None
 
     host = pick(getattr(args, "host", None), "host", "AAP_HOST")
+
+    # GitLab（gitlab-export 用）。AAP の設定と同じプロファイルに書ける
+    gitlab_url = pick(None, "gitlab_url", "AAP_GITLAB_URL")
+    gitlab_url = gitlab_url.rstrip("/") if gitlab_url else None
+    gitlab_token = pick(None, "gitlab_token", "AAP_GITLAB_TOKEN")
+    gitlab_token_file = pick(None, "gitlab_token_file", "AAP_GITLAB_TOKEN_FILE")
+    if not gitlab_token and gitlab_token_file:
+        gitlab_token = _read_secret_file(gitlab_token_file, "gitlab_token_file")
     missing_profile = ConfigError(
         f"プロファイルが指定されていません。--profile で次のいずれかを指定してください: {', '.join(registered)}\n"
         f"（設定ファイル {config_path} に [default] を作ると、--profile を省略できます）"
@@ -134,7 +144,13 @@ def load_settings(args, require_auth=True) -> Settings:
         # 別のプロファイルの履歴（default.sqlite など）を読まないようにする
         if profile is None and registered and not getattr(args, "db", None):
             raise missing_profile
-        return Settings(host=None, timezone=pick(getattr(args, "tz", None), "timezone", "AAP_TIMEZONE") or "Asia/Tokyo", profile=profile)
+        return Settings(
+            host=None,
+            timezone=pick(getattr(args, "tz", None), "timezone", "AAP_TIMEZONE") or "Asia/Tokyo",
+            profile=profile,
+            gitlab_url=gitlab_url,
+            gitlab_token=gitlab_token,
+        )
     if not host and profile is None and registered:
         # 原因はたいてい --profile の付け忘れなので、登録済みのプロファイルを示す
         raise missing_profile
@@ -210,4 +226,6 @@ def load_settings(args, require_auth=True) -> Settings:
         request_interval=num(getattr(args, "request_interval", None), "request_interval", float, 0.0),
         profile=profile,
         unused_days=num(getattr(args, "unused_days", None) if getattr(args, "handler", None) == "report" else None, "unused_days", int, 90),
+        gitlab_url=gitlab_url,
+        gitlab_token=gitlab_token,
     )

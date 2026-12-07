@@ -12,7 +12,7 @@ from .output import FORMATS, Renderer
 log = logging.getLogger("aapstats")
 
 # AAP に接続しないコマンド
-OFFLINE_COMMANDS = {"stats"}
+OFFLINE_COMMANDS = {"stats", "gitlab-export"}
 
 EPILOG = """\
 接続先と認証情報は、設定ファイル（~/.config/aapstats/config.ini）のプロファイルか、
@@ -190,6 +190,22 @@ def build_parser():
     export_cmd.add_arguments(p_export)
     _add_common(p_export, suppress=True)
     p_export.set_defaults(handler="export")
+
+    from .commands import gitlab_export as gitlab_export_cmd
+
+    p_gl = sub.add_parser(
+        "gitlab-export",
+        help="移行元の GitLab のユーザー・グループ・プロジェクトの定義と、プロジェクトのファイルを書き出す",
+        description="移行元の GitLab から、ユーザー、グループ、プロジェクト、メンバー、ブランチの保護、Webhook の定義と、"
+        "プロジェクトのエクスポートのファイル・git bundle を書き出します。AAP には接続しません。"
+        "プロファイルの gitlab_url と gitlab_token_file（管理者のトークン）を使います。",
+        epilog="例:\n  aapstats --profile source gitlab-export --aap-export export/ --project docs/onboarding --output-dir gitlab/\n"
+        "  aapstats --profile source gitlab-export --all --output-dir gitlab/",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    gitlab_export_cmd.add_arguments(p_gl)
+    _add_common(p_gl, suppress=True)
+    p_gl.set_defaults(handler="gitlab-export")
     return parser
 
 
@@ -210,6 +226,10 @@ def _handler(name):
         from .commands import info
 
         return info.run
+    if name == "gitlab-export":
+        from .commands import gitlab_export
+
+        return gitlab_export.run
     if name == "export":
         from .commands import export
 

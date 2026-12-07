@@ -33,8 +33,12 @@ Ansible Automation Platform（AAP）の移行で、移行するリソースを�
 **コマンドの使い方**
 
 - [共通のオプション](#共通のオプション)
-- [info](#info) / [list](#list) / [絞り込み](#絞り込み) / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)） / [report](#report) / [plan](#plan) / [export](#export)
+- [info](#info) / [list](#list) / [絞り込み](#絞り込み) / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)） / [report](#report) / [plan](#plan) / [export](#export) / [gitlab-export](#gitlab-export)
 - [テスト](#テスト)
+
+**移行の作業**
+
+- [移行のチェックリスト](docs/migration-checklist.md)（関係者との事前の調整から、移行のあとの後始末まで）
 
 ## 置き場所の全体像
 
@@ -452,6 +456,9 @@ sudo mv /tmp/aap_stats-main /opt/aapstats
 | `max_workers` | 同時に送る問い合わせの数 | 4 | `--max-workers` / `AAP_MAX_WORKERS` |
 | `request_interval` | 問い合わせの最小間隔の秒数 | 0 | `--request-interval` / `AAP_REQUEST_INTERVAL` |
 | `unused_days` | `report` で未使用とみなす日数 | 90 | `--unused-days` / `AAP_UNUSED_DAYS` |
+| `gitlab_url` | `gitlab-export` で読む GitLab の URL | なし | `AAP_GITLAB_URL` |
+| `gitlab_token_file` | GitLab の管理者のトークンを保存したファイル | なし | `AAP_GITLAB_TOKEN_FILE` |
+| `gitlab_token` | GitLab のトークンそのもの。ファイルに分けられないとき用で、勧めない | なし | `AAP_GITLAB_TOKEN` |
 
 トークンとユーザー名・パスワードの両方を書いた場合は、トークンを使います。
 
@@ -478,6 +485,7 @@ sudo mv /tmp/aap_stats-main /opt/aapstats
 | `AAP_TIMEZONE` | 日時を表示するタイムゾーン |
 | `AAP_TIMEOUT` / `AAP_MAX_WORKERS` / `AAP_REQUEST_INTERVAL` | 問い合わせの待ち時間 / 同時に送る数 / 最小間隔 |
 | `AAP_UNUSED_DAYS` | `report` で未使用とみなす日数 |
+| `AAP_GITLAB_URL` / `AAP_GITLAB_TOKEN_FILE` / `AAP_GITLAB_TOKEN` | `gitlab-export` で読む GitLab の URL / トークンのファイル / トークン |
 
 各項目の意味と既定値は「[設定ファイルに書ける項目](#設定ファイルに書ける項目)」を参照してください。
 
@@ -1166,6 +1174,51 @@ python3 -m aapstats --profile source export --decisions 判断シート.csv --ou
 - ホストとグループは、インベントリソースのない通常のインベントリだけを書き出します。インベントリソースで同期しているインベントリは、移行先で同期し直します。
 - 手動（manual）のプロジェクトの Playbook のファイルは書き出しません。移行先のサーバーに配置してください。
 - 外部の秘密情報管理と連携している認証情報は、その連携を書き出しません。書き出したときに、確かめてほしいこととして表示します。
+
+</details>
+
+### gitlab-export
+
+移行元の GitLab から、移行先で作り直すための定義と、プロジェクトのファイルを書き出します。AAP には接続しません。書き出したものは、移行先側の `gitlab-config` が取り込みます。移行の前に済ませておく調整や準備は、[移行のチェックリスト](docs/migration-checklist.md)にまとめています。
+
+```
+# AAP のプロジェクトが使うリポジトリと、指定したリポジトリを書き出す
+python3 -m aapstats --profile source gitlab-export --aap-export export/ --project docs/onboarding --output-dir gitlab/
+
+# すべてのプロジェクトを書き出す
+python3 -m aapstats --profile source gitlab-export --all --output-dir gitlab/
+```
+
+- 接続先とトークンは、プロファイルの `gitlab_url` と `gitlab_token_file` に書きます。トークンは、GitLab の**管理者**のもの（スコープ `api`、`read_repository`）が必要です。ユーザーのメールアドレスを読むことと、プロジェクトのエクスポートに、管理者の権限が要るためです。
+- 対象のプロジェクトは、`--aap-export`（`aapstats export` の書き出し先。AAP のプロジェクトが使うリポジトリ）、`--project`（パスを指定。複数可）、`--all`（すべて）を組み合わせて選びます。
+- ファイルの権限は 600、ディレクトリの権限は 700 にします。
+- 書き出す前に、移行元のユーザーに公開メールアドレス（プロフィールの「Public email」）を設定してください。移行先でインポートすると、GitLab は Merge Request や Issue の作成者を、公開メールアドレスで移行先のユーザーに結び付けます。公開メールアドレスが空のユーザーの作成者は、インポートを実行したユーザーに置き換わります。空のユーザーがいると、`manifest.yml` の「確かめてほしいこと」にユーザー名を出します。設定したときの影響は、[移行のチェックリスト](docs/migration-checklist.md#公開メールアドレスについて)を参照してください。
+
+**書き出すもの**
+
+| ファイル | 内容 |
+|---|---|
+| `gitlab_users.yml` | ユーザー（ユーザー名、表示名、メールアドレス、状態、管理者か）。root とボットのユーザーは除く。パスワードは書き出せない |
+| `gitlab_groups.yml` | グループ（親から子の順）と、グループ単位のメンバー |
+| `gitlab_projects.yml` | プロジェクト（ブランチ、ブランチの保護、Merge Request の設定、プロジェクト単位のメンバー、Webhook） |
+| `projects/*.tar.gz` | GitLab のプロジェクトのエクスポート。Merge Request、Issue、Wiki なども含む |
+| `projects/*.bundle` | git bundle。全ブランチとタグのコードだけ。インポートに失敗したときに使う |
+| `manifest.yml` | 書き出しの記録（プロジェクトを選んだ理由、各ファイルの結果、確かめてほしいこと） |
+
+<details>
+<summary>オプションの説明</summary>
+
+| オプション | 内容 |
+|---|---|
+| `--output-dir DIR` | 書き出し先。空か、まだないディレクトリ |
+| `--force` | 書き出し先が空でなくても上書きする |
+| `--all` / `--project PATH` / `--aap-export DIR` | 対象のプロジェクト（組み合わせ可） |
+| `--mode both\|export\|bundle\|none` | プロジェクトの書き出し方。既定は `both`（エクスポートと git bundle の両方）。`none` は定義だけ |
+| `--export-timeout SEC` | 1 つのプロジェクトのエクスポートを待つ秒数（既定: 600） |
+
+- git bundle を作るには、`git` コマンドが必要です。git に渡すトークンは、コマンドの引数に載せず、環境変数で渡します。
+- Webhook のシークレットトークンは、GitLab の API が返さないため書き出しません。移行先で設定し直してください。
+- GitLab のエクスポートの回数の制限に当たったときは、待ってから再試行します。
 
 </details>
 
