@@ -63,7 +63,7 @@ class FakeGitLab:
 
 USERS = [
     {"id": 1, "username": "root", "name": "Administrator", "email": "admin@example.com", "state": "active", "is_admin": True},
-    {"id": 7, "username": "gl-admin1", "name": "管理者", "email": "a@example.com", "state": "active", "is_admin": True},
+    {"id": 7, "username": "gl-admin1", "name": "管理者", "email": "a@example.com", "public_email": "a@example.com", "state": "active", "is_admin": True},
     {"id": 8, "username": "gl-dev1", "name": "開発", "email": "d@example.com", "state": "blocked"},
     {"id": 9, "username": "project_5_bot_x", "name": "bot", "email": "", "bot": True},
 ]
@@ -172,6 +172,9 @@ class TestRunExport(unittest.TestCase):
         self.assertIn("成功", m["projects"][0]["export"])
         self.assertIn("ブランチとタグ 2 個", m["projects"][0]["bundle"])
         self.assertTrue(any("nope/x" in w for w in m["warnings"]))
+        public = [w for w in m["warnings"] if "公開メールアドレス" in w]
+        self.assertEqual(len(public), 1)
+        self.assertTrue(public[0].endswith(": gl-dev1"))
         projects = yaml.safe_load(open(os.path.join(out, "gitlab_projects.yml"), encoding="utf-8"))["gitlab_projects"]
         self.assertEqual(projects[0]["export_file"], "projects/automation__aap-playbooks.tar.gz")
         self.assertEqual(open(os.path.join(out, projects[0]["export_file"]), "rb").read(), b"TARBALL")
@@ -199,6 +202,8 @@ class TestRunExport(unittest.TestCase):
         m = run_export(client(routes()), out, None, mode="none")
         self.assertEqual(m["counts"]["projects"], 2)
         self.assertFalse(os.path.exists(os.path.join(out, "projects")))
+        # エクスポートのファイルを作らないときは、作成者の結び付きに関係しないため警告しない
+        self.assertFalse(any("公開メールアドレス" in w for w in m["warnings"]))
 
 
 class TestCommand(unittest.TestCase):

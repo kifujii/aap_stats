@@ -121,7 +121,8 @@ def projects_from_aap_export(export_dir, gitlab_url):
 # ---------------------------------------------------------------- 定義
 
 
-def export_users(gl):
+def export_users(gl, no_public_email=None):
+    """no_public_email にリストを渡すと、公開メールアドレスが空のユーザー名を入れる。"""
     users = []
     for u in gl.paginate("/users", exclude_internal=True, without_project_bots=True):
         if u.get("bot") or u["username"] in SKIP_USERS or u["username"].startswith(("project_", "group_")):
@@ -135,6 +136,8 @@ def export_users(gl):
                 "is_admin": bool(u.get("is_admin")),
             }
         )
+        if no_public_email is not None and not u.get("public_email"):
+            no_public_email.append(u["username"])
     return users
 
 
@@ -276,7 +279,8 @@ def run_export(gl, outdir, selection, mode="both", export_timeout=600):
     warnings = []
 
     version = gl.get("/version").get("version")
-    users = export_users(gl)
+    no_public_email = []
+    users = export_users(gl, no_public_email)
     groups, group_members = export_groups(gl)
 
     all_projects = {p["path_with_namespace"]: p for p in gl.paginate("/projects", statistics=False, simple=False)}
@@ -326,6 +330,15 @@ def run_export(gl, outdir, selection, mode="both", export_timeout=600):
     for m in group_members + [dict(m, project=d["path"]) for d in defs for m in d["members"]]:
         if m["username"] not in known:
             warnings.append(f"メンバー {m['username']} はユーザーの一覧にありません（ボットか、管理者のトークンで見えないユーザーの可能性）")
+
+    # エクスポートのファイルの Merge Request や Issue の作成者は、公開メールアドレスで移行先のユーザーに結び付く。
+    # 空のユーザーの作成者は、インポートを実行したユーザーに置き換わる
+    if mode in ("both", "export") and defs and no_public_email:
+        warnings.append(
+            "公開メールアドレス（Public email）が空のユーザーがいます。このまま移すと、Merge Request や Issue の作成者が"
+            "インポートを実行したユーザーに置き換わります。移行元で公開メールアドレスを設定してから書き出し直してください: "
+            + "、".join(no_public_email)
+        )
 
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     head = [f"aapstats {__version__} gitlab-export", f"移行元: {gl.url}（GitLab {version}）", f"書き出した日時: {stamp}"]
