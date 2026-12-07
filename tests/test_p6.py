@@ -123,7 +123,13 @@ def routes():
                 {"team": 3, "content_type": "shared.organization", "object_id": "1", "summary_fields": {"role_definition": {"name": "Organization Member"}, "content_object": {"name": "Org1"}}},
             ]
         ),
-        GW + "authenticator_maps/": page([{"id": 1, "map_type": "team", "team": "ldap-team", "organization": "Org1"}]),
+        GW + "authenticator_maps/": page([{"id": 1, "authenticator": 2, "map_type": "team", "team": "ldap-team", "organization": "Org1"}]),
+        GW + "authenticators/": page(
+            [
+                {"id": 1, "name": "Local Database Authenticator", "type": "ansible_base.authentication.authenticator_plugins.local", "enabled": True, "configuration": {}},
+                {"id": 2, "name": "corp-ldap", "type": "ansible_base.authentication.authenticator_plugins.ldap", "enabled": True, "configuration": {"SERVER_URI": ["ldap://x"], "BIND_PASSWORD": "$encrypted$"}},
+            ]
+        ),
         BASE + "jobs/": jobs,
         BASE + "workflow_jobs/": wf_jobs,
     }
@@ -150,26 +156,26 @@ class TestTemplates(unittest.TestCase):
         cls.items, cls.data = judged()
 
     def code(self, rtype, name):
-        return self.items[(rtype, name)]["classification_code"]
+        return self.items[(rtype, name)]["suggestion_code"]
 
     def test_active_is_migrate(self):
         self.assertEqual(self.code("job_template", "active"), "migrate")
 
     def test_all_failed_is_review(self):
         i = self.items[("job_template", "all-failed")]
-        self.assertEqual(i["classification_code"], "review")
-        self.assertIn("すべて失敗", i["reason"])
+        self.assertEqual(i["suggestion_code"], "review")
+        self.assertIn("すべて失敗", i["suggestion_reason"])
 
     def test_enabled_schedule_is_review_but_disabled_is_not(self):
         self.assertEqual(self.code("job_template", "sched-only"), "review")
-        self.assertIn("nightly", self.items[("job_template", "sched-only")]["reason"])
+        self.assertIn("nightly", self.items[("job_template", "sched-only")]["suggestion_reason"])
         self.assertEqual(self.code("job_template", "disabled-sched"), "unneeded")
 
     def test_workflow_propagation(self):
         self.assertEqual(self.code("job_template", "in-live-wf"), "review")
         self.assertEqual(self.code("workflow_job_template", "dead-wf"), "unneeded")  # 呼び出し元 nested-dead も不要
         self.assertEqual(self.code("job_template", "in-dead-wf"), "unneeded")
-        self.assertIn("dead-wf", self.items[("job_template", "in-dead-wf")]["reason"])
+        self.assertIn("dead-wf", self.items[("job_template", "in-dead-wf")]["suggestion_reason"])
         self.assertEqual(self.code("job_template", "never"), "unneeded")
 
     def test_related_resources(self):
@@ -190,14 +196,14 @@ class TestTemplates(unittest.TestCase):
 
     def test_execution_environment_from_last_job(self):
         i = self.items[("execution_environment", "installer-default")]
-        self.assertEqual(i["classification_code"], "migrate")
-        self.assertIn("最後のジョブ", i["reason"])
+        self.assertEqual(i["suggestion_code"], "migrate")
+        self.assertIn("最後のジョブ", i["suggestion_reason"])
         self.assertEqual(self.code("execution_environment", "never-ee"), "unneeded")
 
     def test_teams(self):
         c = self.code
         self.assertEqual(c("team", "ldap-team"), "migrate")
-        self.assertIn("マッピング", self.items[("team", "ldap-team")]["reason"])
+        self.assertIn("マッピング", self.items[("team", "ldap-team")]["suggestion_reason"])
         self.assertEqual(c("team", "dead-team"), "unneeded")
         self.assertEqual(c("team", "org-team"), "migrate")
         self.assertEqual(c("team", "empty-team"), "unneeded")
@@ -220,23 +226,32 @@ class TestOptions(unittest.TestCase):
         with mock.patch("aapstats.cli.load_settings", return_value=c.settings), mock.patch("aapstats.client.AapClient", return_value=c), mock.patch("sys.stdout", out), mock.patch("sys.stderr", io.StringIO()):
             cli.main(["report", "--format", "json"])
         items = {(i["resource_type"], i["name"]): i for i in json.loads(out.getvalue())["items"]}
-        self.assertEqual(items[("job_template", "sched-only")]["classification_code"], "migrate")
+        self.assertEqual(items[("job_template", "sched-only")]["suggestion_code"], "migrate")
 
     def test_only_and_resource_filters_keep_full_summary(self):
         items, data = judged("--only", "unneeded", "--resource", "job_template")
-        self.assertEqual({i["classification_code"] for i in items.values()}, {"unneeded"})
+        self.assertEqual({i["suggestion_code"] for i in items.values()}, {"unneeded"})
         self.assertEqual({i["resource_type"] for i in items.values()}, {"job_template"})
         self.assertGreater(len(data["summary"]), 1)
 
     def test_csv_has_empty_decision_column(self):
         code, out, _ = run_report("--format", "csv", "--lang", "ja")
-        header = out.splitlines()[0]
-        self.assertTrue(header.endswith("移行の判断"))
-        self.assertTrue(all(line.endswith(",") for line in out.splitlines()[1:]))
+        import csv as _csv
+
+        rows = list(_csv.reader(out.lstrip("\ufeff").splitlines()))
+        header = rows[0]
+        self.assertEqual(header[:9], ["リソースの種類（コード）", "リソースの種類", "ID", "名前", "組織", "判断のしかた", "判断", "判断の理由", "判断者"])
+        col = {h: i for i, h in enumerate(header)}
+        for r in rows[1:]:
+            if r[col["判断のしかた"]] == "人が判断":
+                self.assertEqual(r[col["判断"]], "")  # 人が判断する行は空欄
+            else:
+                self.assertEqual(r[col["判断"]], "自動")
+            self.assertEqual(r[col["判断の理由"]], "")
 
     def test_no_failure_check(self):
         items, _ = judged("--no-failure-check")
-        self.assertEqual(items[("job_template", "all-failed")]["classification_code"], "migrate")
+        self.assertEqual(items[("job_template", "all-failed")]["suggestion_code"], "migrate")
 
     def test_bad_only(self):
         self.assertEqual(run_report("--only", "maybe")[0], 2)

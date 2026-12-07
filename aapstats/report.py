@@ -32,9 +32,9 @@ from .output import parse_dt
 
 log = logging.getLogger("aapstats")
 
-MIGRATE, REVIEW, UNNEEDED = 3, 2, 1
-LABEL = {MIGRATE: "移行対象", REVIEW: "要確認", UNNEEDED: "移行不要候補"}
-CODE = {MIGRATE: "migrate", REVIEW: "review", UNNEEDED: "unneeded"}
+MIGRATE, REVIEW, UNNEEDED, NONE = 3, 2, 1, 0
+LABEL = {MIGRATE: "移行対象", REVIEW: "要確認", UNNEEDED: "移行不要候補", NONE: "提案なし"}
+CODE = {MIGRATE: "migrate", REVIEW: "review", UNNEEDED: "unneeded", NONE: "none"}
 CODES = {v: k for k, v in CODE.items()}
 
 TYPE_LABEL = {
@@ -46,7 +46,13 @@ TYPE_LABEL = {
     "credential_type": "認証情報タイプ",
     "execution_environment": "実行環境",
     "team": "チーム",
+    "authenticator": "Authentication Method",
 }
+
+# 人が判断する種類（R12-3）。それ以外の種類は、どこからも使われていないときだけ人が判断し、
+# 使われていれば「自動」（移行するテンプレートが使えば移行に含める）とする
+HUMAN_TYPES = {"job_template", "workflow_job_template", "team", "authenticator"}
+MODE_LABEL = {"human": "人が判断", "auto": "自動"}
 TYPE_ORDER = list(TYPE_LABEL)
 
 PREFETCH = [
@@ -108,8 +114,14 @@ class Judge:
 
     # ---------------------------------------------------------------- 共通
 
-    def _put(self, rtype, item, status, reason, org=None, **extra):
+    def _put(self, rtype, item, status, reason, org=None, used_by=None, **extra):
+        """判断シートの 1 行を作る。
+
+        判断の列は空欄で作る（人が書く）。自動で含める行だけ「自動」と書いておく。
+        ツールの分類は「提案」として別の列に出す（R12-1）。
+        """
         self.status[(rtype, item["id"])] = status
+        mode = "human" if (rtype in HUMAN_TYPES or not used_by) else "auto"
         self.items.append(
             {
                 "resource_type": rtype,
@@ -117,10 +129,16 @@ class Judge:
                 "id": item["id"],
                 "name": item.get("name"),
                 "organization": org,
-                "classification": LABEL[status],
-                "classification_code": CODE[status],
-                "reason": reason,
-                "decision": "",
+                "decision_mode": MODE_LABEL[mode],
+                "decision_mode_code": mode,
+                "decision": "" if mode == "human" else "自動",
+                "decision_reason": "",
+                "decided_by": "",
+                "suggestion": LABEL[status],
+                "suggestion_code": CODE[status],
+                "suggestion_reason": reason,
+                "used_by": used_by or [],
+                "change_note": "",
                 **extra,
             }
         )
@@ -130,13 +148,14 @@ class Judge:
         if not refs:
             self._put(rtype, item, UNNEEDED, "どこからも使われていない", org, **extra)
             return
+        used_by = sorted({f"{k}: {n}" for _, k, n in refs if n})
         best = max(s for s, _, _ in refs)
         kinds = sorted({k for s, k, _ in refs if s == best})
         if best == UNNEEDED:
             reason = f"移行不要候補の{'・'.join(kinds)}（{_names(refs, best)}）からしか使われていない"
         else:
             reason = f"{LABEL[best]}の{'・'.join(kinds)}（{_names(refs, best)}）から使われている"
-        self._put(rtype, item, best, reason, org, **extra)
+        self._put(rtype, item, best, reason, org, used_by=used_by, **extra)
 
     def st(self, rtype, oid):
         return self.status.get((rtype, oid))
@@ -230,7 +249,30 @@ class Judge:
 
         for rtype, item in all_t:
             key = (rtype, item["id"])
-            self._put(rtype, item, status[key], reason[key], _sf(item, "organization", "name"), last_job_run=item.get("last_job_run"))
+            if self.check_failures:
+                runs, ok, finished = results.get(key, (0, 0, 0))
+                run_count = runs
+                success_rate = round(ok * 100 / finished, 1) if finished else None
+            else:
+                run_count = success_rate = None
+            self._put(
+                rtype,
+                item,
+                status[key],
+                reason[key],
+                _sf(item, "organization", "name"),
+                last_job_run=item.get("last_job_run"),
+                run_count=run_count,
+                success_rate=success_rate,
+                enabled_schedules=sorted(enabled.get(item["id"], [])),
+                used_in_workflows=sorted(by_ujt[p][1]["name"] for p in parents.get(item["id"], ()) if p in by_ujt),
+                project=_sf(item, "project", "name"),
+                playbook=item.get("playbook"),
+                inventory=_sf(item, "inventory", "name"),
+                description=item.get("description") or None,
+                created_by=_sf(item, "created_by", "username"),
+                modified_by=_sf(item, "modified_by", "username"),
+            )
 
     # ------------------------------------------------------------ 関連リソース
 
@@ -384,8 +426,9 @@ class Judge:
 
         for t in self.ctx.items("teams"):
             org = _sf(t, "organization", "name")
+            role_labels = [f"{r.get('role')}: {r.get('name') or r.get('id')}" for r in roles.get(t["id"], [])]
             if t["name"] in mapped:
-                self._put("team", t, MIGRATE, "認証のマッピング（LDAP など）で使われている", org)
+                self._put("team", t, MIGRATE, "認証のマッピング（LDAP など）で使われている", org, roles=role_labels, description=t.get("description") or None)
                 continue
             refs = []
             for r in roles.get(t["id"], []):
@@ -399,9 +442,37 @@ class Judge:
                 else:
                     refs.append((REVIEW, "その他のロール", label))
             if not refs:
-                self._put("team", t, UNNEEDED, "ロールがなく、認証のマッピングにも使われていない", org)
+                self._put("team", t, UNNEEDED, "ロールがなく、認証のマッピングにも使われていない", org, roles=role_labels, description=t.get("description") or None)
             else:
-                self._from_refs("team", t, refs, org)
+                self._from_refs("team", t, refs, org, roles=role_labels, description=t.get("description") or None)
+
+    def authenticators(self):
+        """Authentication Method は使われ方を自動では判断できないため、提案は出さず人が判断する（R12-3）。"""
+        from .resources_extra import _prep_authenticator, fetch_authenticators, sanitize
+
+        try:
+            auths = fetch_authenticators(self.ctx)
+            maps = _prep_authenticator(self.ctx)["maps"]
+        except PermissionDenied as e:
+            log.warning("%s。Authentication Method は判断シートに含めません", e)
+            return
+        for a in auths:
+            conf, _ = sanitize(a.get("configuration") or {})
+            atype = (a.get("type") or "").rsplit(".", 1)[-1] or None
+            reason = "使われ方を自動では判断できないため、人が判断する"
+            if atype == "local":
+                reason += "（ローカル認証は移行先にも最初からある）"
+            self._put(
+                "authenticator",
+                a,
+                NONE,
+                reason,
+                None,
+                auth_type=atype,
+                enabled=a.get("enabled"),
+                server_uri=conf.get("SERVER_URI"),
+                map_count=None if maps is None else maps.get(a["id"], 0),
+            )
 
     # ------------------------------------------------------------------ 全体
 
@@ -413,23 +484,30 @@ class Judge:
         self.credentials()
         self.credential_types()
         self.teams()
-        self.items.sort(key=lambda r: (TYPE_ORDER.index(r["resource_type"]), -CODES[r["classification_code"]], r["name"] or ""))
+        self.authenticators()
+        self.items.sort(key=lambda r: (TYPE_ORDER.index(r["resource_type"]), r["decision_mode_code"] != "human", -CODES[r["suggestion_code"]], r["name"] or ""))
         return self.items
 
 
 def summary(items):
+    """種類ごとの件数。判断のしかた、ツールの提案、人の判断の状況の内訳を出す（R5-6）。"""
     rows = []
     for rtype in TYPE_ORDER:
         sub = [i for i in items if i["resource_type"] == rtype]
         if not sub:
             continue
+        human = [i for i in sub if i["decision_mode_code"] == "human"]
         rows.append(
             {
                 "resource_label": TYPE_LABEL[rtype],
                 "count": len(sub),
-                "migrate": sum(1 for i in sub if i["classification_code"] == "migrate"),
-                "review": sum(1 for i in sub if i["classification_code"] == "review"),
-                "unneeded": sum(1 for i in sub if i["classification_code"] == "unneeded"),
+                "human": len(human),
+                "auto": len(sub) - len(human),
+                "migrate": sum(1 for i in sub if i["suggestion_code"] == "migrate"),
+                "review": sum(1 for i in sub if i["suggestion_code"] == "review"),
+                "unneeded": sum(1 for i in sub if i["suggestion_code"] == "unneeded"),
+                "decided": sum(1 for i in human if i["decision"] in ("移行", "移行しない")),
+                "undecided": sum(1 for i in human if i["decision"] not in ("移行", "移行しない")),
             }
         )
     return rows
