@@ -36,6 +36,10 @@ Ansible Automation Platform（AAP）の移行で、移行するリソースを�
 - [info](#info) / [list](#list) / [絞り込み](#絞り込み) / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)） / [report](#report) / [plan](#plan) / [export](#export) / [gitlab-export](#gitlab-export)
 - [テスト](#テスト)
 
+**移行の作業**
+
+- [移行のチェックリスト](docs/migration-checklist.md)（関係者との事前の調整から、移行のあとの後始末まで）
+
 ## 置き場所の全体像
 
 このツールは、Linux サーバーの各ユーザーが使う前提です。資材、接続先の設定、AAP のトークンはサーバーに 1 つだけ置き、全ユーザーで共有します。手元に保存するジョブ履歴（`sync` で作る SQLite）は、ユーザーごとに作られます。
@@ -1175,7 +1179,7 @@ python3 -m aapstats --profile source export --decisions 判断シート.csv --ou
 
 ### gitlab-export
 
-移行元の GitLab から、移行先で作り直すための定義と、プロジェクトのファイルを書き出します。AAP には接続しません。書き出したものは、移行先側の `gitlab-config` が取り込みます。
+移行元の GitLab から、移行先で作り直すための定義と、プロジェクトのファイルを書き出します。AAP には接続しません。書き出したものは、移行先側の `gitlab-config` が取り込みます。移行の前に済ませておく調整や準備は、[移行のチェックリスト](docs/migration-checklist.md)にまとめています。
 
 ```
 # AAP のプロジェクトが使うリポジトリと、指定したリポジトリを書き出す
@@ -1188,7 +1192,7 @@ python3 -m aapstats --profile source gitlab-export --all --output-dir gitlab/
 - 接続先とトークンは、プロファイルの `gitlab_url` と `gitlab_token_file` に書きます。トークンは、GitLab の**管理者**のもの（スコープ `api`、`read_repository`）が必要です。ユーザーのメールアドレスを読むことと、プロジェクトのエクスポートに、管理者の権限が要るためです。
 - 対象のプロジェクトは、`--aap-export`（`aapstats export` の書き出し先。AAP のプロジェクトが使うリポジトリ）、`--project`（パスを指定。複数可）、`--all`（すべて）を組み合わせて選びます。
 - ファイルの権限は 600、ディレクトリの権限は 700 にします。
-- 書き出す前に、移行元のユーザーに公開メールアドレス（プロフィールの「Public email」）を設定してください。移行先でインポートすると、GitLab は Merge Request や Issue の作成者を、公開メールアドレスで移行先のユーザーに結び付けます。公開メールアドレスが空のユーザーの作成者は、インポートを実行したユーザーに置き換わります。空のユーザーがいると、`manifest.yml` の「確かめてほしいこと」にユーザー名を出します。
+- 書き出す前に、移行元のユーザーに公開メールアドレス（プロフィールの「Public email」）を設定してください。移行先でインポートすると、GitLab は Merge Request や Issue の作成者を、公開メールアドレスで移行先のユーザーに結び付けます。公開メールアドレスが空のユーザーの作成者は、インポートを実行したユーザーに置き換わります。空のユーザーがいると、`manifest.yml` の「確かめてほしいこと」にユーザー名を出します。設定したときの影響は、[移行のチェックリスト](docs/migration-checklist.md#公開メールアドレスについて)を参照してください。
 
 **書き出すもの**
 
