@@ -209,6 +209,10 @@ LABELS_JA = {
     "file": "ファイル",
     "variable": "変数",
     "module": "モジュール",
+    # gitlab-export（R16）
+    "path": "パス",
+    "export": "エクスポート",
+    "bundle": "git bundle",
     # list: 組織
     "job_template_count": "ジョブテンプレート数",
     "workflow_job_template_count": "ワークフロー数",
