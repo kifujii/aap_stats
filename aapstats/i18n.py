@@ -205,6 +205,10 @@ LABELS_JA = {
     "level": "区分",
     "message": "内容",
     "where": "判断シートの場所",
+    # export（R14）
+    "file": "ファイル",
+    "variable": "変数",
+    "module": "モジュール",
     # list: 組織
     "job_template_count": "ジョブテンプレート数",
     "workflow_job_template_count": "ワークフロー数",

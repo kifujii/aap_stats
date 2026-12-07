@@ -1,0 +1,1378 @@
+{
+ "ansible.controller.credential": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "copy_from": {
+   "type": "str"
+  },
+  "credential_type": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "inputs": {
+   "type": "dict"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "state": {
+   "type": "str"
+  },
+  "team": {
+   "type": "str"
+  },
+  "update_secrets": {
+   "type": "bool"
+  },
+  "user": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  }
+ },
+ "ansible.controller.credential_type": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "injectors": {
+   "type": "dict"
+  },
+  "inputs": {
+   "type": "dict"
+  },
+  "kind": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "state": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  }
+ },
+ "ansible.controller.execution_environment": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "credential": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "image": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "pull": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "state": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  }
+ },
+ "ansible.controller.group": {
+  "children": {
+   "type": "list"
+  },
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "hosts": {
+   "type": "list"
+  },
+  "inventory": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "preserve_existing_children": {
+   "type": "bool"
+  },
+  "preserve_existing_hosts": {
+   "type": "bool"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "state": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "variables": {
+   "type": "dict"
+  }
+ },
+ "ansible.controller.host": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "enabled": {
+   "type": "bool"
+  },
+  "inventory": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "state": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "variables": {
+   "type": "dict"
+  }
+ },
+ "ansible.controller.inventory": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "copy_from": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "host_filter": {
+   "type": "str"
+  },
+  "input_inventories": {
+   "type": "list"
+  },
+  "instance_groups": {
+   "type": "list"
+  },
+  "kind": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "prevent_instance_group_fallback": {
+   "type": "bool"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "state": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "variables": {
+   "type": "dict"
+  }
+ },
+ "ansible.controller.inventory_source": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "credential": {
+   "type": "str"
+  },
+  "custom_virtualenv": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "enabled_value": {
+   "type": "str"
+  },
+  "enabled_var": {
+   "type": "str"
+  },
+  "execution_environment": {
+   "type": "str"
+  },
+  "host_filter": {
+   "type": "str"
+  },
+  "inventory": {
+   "type": "str"
+  },
+  "limit": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "notification_templates_error": {
+   "type": "list"
+  },
+  "notification_templates_started": {
+   "type": "list"
+  },
+  "notification_templates_success": {
+   "type": "list"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "overwrite": {
+   "type": "bool"
+  },
+  "overwrite_vars": {
+   "type": "bool"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "scm_branch": {
+   "type": "str"
+  },
+  "source": {
+   "type": "str"
+  },
+  "source_path": {
+   "type": "str"
+  },
+  "source_project": {
+   "type": "str"
+  },
+  "source_vars": {
+   "type": "dict"
+  },
+  "state": {
+   "type": "str"
+  },
+  "timeout": {
+   "type": "int"
+  },
+  "update_cache_timeout": {
+   "type": "int"
+  },
+  "update_on_launch": {
+   "type": "bool"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "verbosity": {
+   "type": "int"
+  }
+ },
+ "ansible.controller.job_template": {
+  "allow_simultaneous": {
+   "type": "bool"
+  },
+  "ask_credential_on_launch": {
+   "type": "bool"
+  },
+  "ask_diff_mode_on_launch": {
+   "type": "bool"
+  },
+  "ask_execution_environment_on_launch": {
+   "type": "bool"
+  },
+  "ask_forks_on_launch": {
+   "type": "bool"
+  },
+  "ask_instance_groups_on_launch": {
+   "type": "bool"
+  },
+  "ask_inventory_on_launch": {
+   "type": "bool"
+  },
+  "ask_job_slice_count_on_launch": {
+   "type": "bool"
+  },
+  "ask_job_type_on_launch": {
+   "type": "bool"
+  },
+  "ask_labels_on_launch": {
+   "type": "bool"
+  },
+  "ask_limit_on_launch": {
+   "type": "bool"
+  },
+  "ask_scm_branch_on_launch": {
+   "type": "bool"
+  },
+  "ask_skip_tags_on_launch": {
+   "type": "bool"
+  },
+  "ask_tags_on_launch": {
+   "type": "bool"
+  },
+  "ask_timeout_on_launch": {
+   "type": "bool"
+  },
+  "ask_variables_on_launch": {
+   "type": "bool"
+  },
+  "ask_verbosity_on_launch": {
+   "type": "bool"
+  },
+  "become_enabled": {
+   "type": "bool"
+  },
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "copy_from": {
+   "type": "str"
+  },
+  "credential": {
+   "type": "str"
+  },
+  "credentials": {
+   "type": "list"
+  },
+  "custom_virtualenv": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "diff_mode": {
+   "type": "bool"
+  },
+  "execution_environment": {
+   "type": "str"
+  },
+  "extra_vars": {
+   "type": "dict"
+  },
+  "force_handlers": {
+   "type": "bool"
+  },
+  "forks": {
+   "type": "int"
+  },
+  "host_config_key": {
+   "type": "str"
+  },
+  "instance_groups": {
+   "type": "list"
+  },
+  "inventory": {
+   "type": "str"
+  },
+  "job_slice_count": {
+   "type": "int"
+  },
+  "job_tags": {
+   "type": "str"
+  },
+  "job_type": {
+   "type": "str"
+  },
+  "labels": {
+   "type": "list"
+  },
+  "limit": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "notification_templates_error": {
+   "type": "list"
+  },
+  "notification_templates_started": {
+   "type": "list"
+  },
+  "notification_templates_success": {
+   "type": "list"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "playbook": {
+   "type": "str"
+  },
+  "prevent_instance_group_fallback": {
+   "type": "bool"
+  },
+  "project": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "scm_branch": {
+   "type": "str"
+  },
+  "skip_tags": {
+   "type": "str"
+  },
+  "start_at_task": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  },
+  "survey_enabled": {
+   "type": "bool"
+  },
+  "survey_spec": {
+   "type": "dict"
+  },
+  "timeout": {
+   "type": "int"
+  },
+  "use_fact_cache": {
+   "type": "bool"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "vault_credential": {
+   "type": "str"
+  },
+  "verbosity": {
+   "type": "int"
+  },
+  "webhook_credential": {
+   "type": "str"
+  },
+  "webhook_service": {
+   "type": "str"
+  }
+ },
+ "ansible.controller.organization": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "custom_virtualenv": {
+   "type": "str"
+  },
+  "default_environment": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "galaxy_credentials": {
+   "type": "list"
+  },
+  "instance_groups": {
+   "type": "list"
+  },
+  "max_hosts": {
+   "type": "int"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "notification_templates_approvals": {
+   "type": "list"
+  },
+  "notification_templates_error": {
+   "type": "list"
+  },
+  "notification_templates_started": {
+   "type": "list"
+  },
+  "notification_templates_success": {
+   "type": "list"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "state": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  }
+ },
+ "ansible.controller.project": {
+  "allow_override": {
+   "type": "bool"
+  },
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "copy_from": {
+   "type": "str"
+  },
+  "credential": {
+   "type": "str"
+  },
+  "custom_virtualenv": {
+   "type": "str"
+  },
+  "default_environment": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "interval": {
+   "type": "float"
+  },
+  "local_path": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "notification_templates_error": {
+   "type": "list"
+  },
+  "notification_templates_started": {
+   "type": "list"
+  },
+  "notification_templates_success": {
+   "type": "list"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "scm_branch": {
+   "type": "str"
+  },
+  "scm_clean": {
+   "type": "bool"
+  },
+  "scm_delete_on_update": {
+   "type": "bool"
+  },
+  "scm_refspec": {
+   "type": "str"
+  },
+  "scm_track_submodules": {
+   "type": "bool"
+  },
+  "scm_type": {
+   "type": "str"
+  },
+  "scm_update_cache_timeout": {
+   "type": "int"
+  },
+  "scm_update_on_launch": {
+   "type": "bool"
+  },
+  "scm_url": {
+   "type": "str"
+  },
+  "signature_validation_credential": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  },
+  "timeout": {
+   "type": "int"
+  },
+  "update_project": {
+   "type": "bool"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "wait": {
+   "type": "bool"
+  }
+ },
+ "ansible.controller.role_team_assignment": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "object_ansible_id": {
+   "type": "int"
+  },
+  "object_id": {
+   "type": "int"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "role_definition": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  },
+  "team": {
+   "type": "str"
+  },
+  "team_ansible_id": {
+   "type": "int"
+  },
+  "validate_certs": {
+   "type": "bool"
+  }
+ },
+ "ansible.controller.schedule": {
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "credentials": {
+   "type": "list"
+  },
+  "description": {
+   "type": "str"
+  },
+  "diff_mode": {
+   "type": "bool"
+  },
+  "enabled": {
+   "type": "bool"
+  },
+  "execution_environment": {
+   "type": "str"
+  },
+  "extra_data": {
+   "type": "dict"
+  },
+  "forks": {
+   "type": "int"
+  },
+  "instance_groups": {
+   "type": "list"
+  },
+  "inventory": {
+   "type": "str"
+  },
+  "job_slice_count": {
+   "type": "int"
+  },
+  "job_tags": {
+   "type": "str"
+  },
+  "job_type": {
+   "type": "str"
+  },
+  "labels": {
+   "type": "list"
+  },
+  "limit": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "rrule": {
+   "type": "str"
+  },
+  "scm_branch": {
+   "type": "str"
+  },
+  "skip_tags": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  },
+  "timeout": {
+   "type": "int"
+  },
+  "unified_job_template": {
+   "type": "str"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "verbosity": {
+   "type": "int"
+  }
+ },
+ "ansible.controller.workflow_job_template": {
+  "allow_simultaneous": {
+   "type": "bool"
+  },
+  "ask_inventory_on_launch": {
+   "type": "bool"
+  },
+  "ask_labels_on_launch": {
+   "type": "bool"
+  },
+  "ask_limit_on_launch": {
+   "type": "bool"
+  },
+  "ask_scm_branch_on_launch": {
+   "type": "bool"
+  },
+  "ask_skip_tags_on_launch": {
+   "type": "bool"
+  },
+  "ask_tags_on_launch": {
+   "type": "bool"
+  },
+  "ask_variables_on_launch": {
+   "type": "bool"
+  },
+  "controller_config_file": {
+   "type": "path"
+  },
+  "controller_host": {
+   "type": "str"
+  },
+  "controller_oauthtoken": {
+   "type": "raw"
+  },
+  "controller_password": {
+   "type": "str"
+  },
+  "controller_username": {
+   "type": "str"
+  },
+  "copy_from": {
+   "type": "str"
+  },
+  "description": {
+   "type": "str"
+  },
+  "destroy_current_nodes": {
+   "type": "bool"
+  },
+  "extra_vars": {
+   "type": "dict"
+  },
+  "inventory": {
+   "type": "str"
+  },
+  "job_tags": {
+   "type": "str"
+  },
+  "labels": {
+   "type": "list"
+  },
+  "limit": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "notification_templates_approvals": {
+   "type": "list"
+  },
+  "notification_templates_error": {
+   "type": "list"
+  },
+  "notification_templates_started": {
+   "type": "list"
+  },
+  "notification_templates_success": {
+   "type": "list"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "request_timeout": {
+   "type": "float"
+  },
+  "scm_branch": {
+   "type": "str"
+  },
+  "skip_tags": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  },
+  "survey_enabled": {
+   "type": "bool"
+  },
+  "survey_spec": {
+   "type": "dict"
+  },
+  "validate_certs": {
+   "type": "bool"
+  },
+  "webhook_credential": {
+   "type": "str"
+  },
+  "webhook_service": {
+   "type": "str"
+  },
+  "workflow_nodes": {
+   "suboptions": {
+    "all_parents_must_converge": {
+     "type": "bool"
+    },
+    "diff_mode": {
+     "type": "bool"
+    },
+    "execution_environment": {
+     "suboptions": {
+      "name": {
+       "type": "str"
+      }
+     },
+     "type": "dict"
+    },
+    "extra_data": {
+     "type": "dict"
+    },
+    "forks": {
+     "type": "int"
+    },
+    "identifier": {
+     "type": "str"
+    },
+    "inventory": {
+     "suboptions": {
+      "name": {
+       "type": "str"
+      },
+      "organization": {
+       "suboptions": {
+        "name": {
+         "type": "str"
+        }
+       },
+       "type": "dict"
+      }
+     },
+     "type": "dict"
+    },
+    "job_slice_count": {
+     "type": "int"
+    },
+    "job_tags": {
+     "type": "str"
+    },
+    "job_type": {
+     "type": "str"
+    },
+    "limit": {
+     "type": "str"
+    },
+    "related": {
+     "suboptions": {
+      "always_nodes": {
+       "suboptions": {
+        "identifier": {
+         "type": "str"
+        }
+       },
+       "type": "list"
+      },
+      "credentials": {
+       "suboptions": {
+        "name": {
+         "type": "str"
+        },
+        "organization": {
+         "suboptions": {
+          "name": {
+           "type": "str"
+          }
+         },
+         "type": "dict"
+        }
+       },
+       "type": "list"
+      },
+      "failure_nodes": {
+       "suboptions": {
+        "identifier": {
+         "type": "str"
+        }
+       },
+       "type": "list"
+      },
+      "instance_groups": {
+       "suboptions": {
+        "name": {
+         "type": "str"
+        }
+       },
+       "type": "list"
+      },
+      "labels": {
+       "suboptions": {
+        "name": {
+         "type": "str"
+        },
+        "organization": {
+         "suboptions": {
+          "name": {
+           "type": "str"
+          }
+         },
+         "type": "dict"
+        }
+       },
+       "type": "list"
+      },
+      "success_nodes": {
+       "suboptions": {
+        "identifier": {
+         "type": "str"
+        }
+       },
+       "type": "list"
+      }
+     },
+     "type": "dict"
+    },
+    "scm_branch": {
+     "type": "str"
+    },
+    "skip_tags": {
+     "type": "str"
+    },
+    "state": {
+     "type": "str"
+    },
+    "timeout": {
+     "type": "int"
+    },
+    "unified_job_template": {
+     "suboptions": {
+      "description": {
+       "type": "str"
+      },
+      "inventory": {
+       "suboptions": {
+        "organization": {
+         "suboptions": {
+          "name": {
+           "type": "str"
+          }
+         },
+         "type": "dict"
+        }
+       },
+       "type": "dict"
+      },
+      "name": {
+       "type": "str"
+      },
+      "organization": {
+       "suboptions": {
+        "name": {
+         "type": "str"
+        }
+       },
+       "type": "dict"
+      },
+      "timeout": {
+       "type": "int"
+      },
+      "type": {
+       "type": "str"
+      }
+     },
+     "type": "dict"
+    },
+    "verbosity": {
+     "type": "str"
+    }
+   },
+   "type": "list"
+  }
+ },
+ "ansible.platform.authenticator": {
+  "aap_hostname": {
+   "type": "str"
+  },
+  "aap_password": {
+   "type": "str"
+  },
+  "aap_request_timeout": {
+   "type": "float"
+  },
+  "aap_token": {
+   "type": "raw"
+  },
+  "aap_username": {
+   "type": "str"
+  },
+  "aap_validate_certs": {
+   "type": "bool"
+  },
+  "auto_migrate_users_to": {
+   "type": "str"
+  },
+  "configuration": {
+   "type": "dict"
+  },
+  "create_objects": {
+   "type": "bool"
+  },
+  "enabled": {
+   "type": "bool"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "order": {
+   "type": "int"
+  },
+  "remove_users": {
+   "type": "bool"
+  },
+  "slug": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  },
+  "type": {
+   "type": "str"
+  }
+ },
+ "ansible.platform.authenticator_map": {
+  "aap_hostname": {
+   "type": "str"
+  },
+  "aap_password": {
+   "type": "str"
+  },
+  "aap_request_timeout": {
+   "type": "float"
+  },
+  "aap_token": {
+   "type": "raw"
+  },
+  "aap_username": {
+   "type": "str"
+  },
+  "aap_validate_certs": {
+   "type": "bool"
+  },
+  "authenticator": {
+   "type": "str"
+  },
+  "map_type": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_authenticator": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "order": {
+   "type": "int"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "revoke": {
+   "type": "bool"
+  },
+  "role": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  },
+  "team": {
+   "type": "str"
+  },
+  "triggers": {
+   "type": "dict"
+  }
+ },
+ "ansible.platform.organization": {
+  "aap_hostname": {
+   "type": "str"
+  },
+  "aap_password": {
+   "type": "str"
+  },
+  "aap_request_timeout": {
+   "type": "float"
+  },
+  "aap_token": {
+   "type": "raw"
+  },
+  "aap_username": {
+   "type": "str"
+  },
+  "aap_validate_certs": {
+   "type": "bool"
+  },
+  "description": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  }
+ },
+ "ansible.platform.team": {
+  "aap_hostname": {
+   "type": "str"
+  },
+  "aap_password": {
+   "type": "str"
+  },
+  "aap_request_timeout": {
+   "type": "float"
+  },
+  "aap_token": {
+   "type": "raw"
+  },
+  "aap_username": {
+   "type": "str"
+  },
+  "aap_validate_certs": {
+   "type": "bool"
+  },
+  "description": {
+   "type": "str"
+  },
+  "name": {
+   "type": "str"
+  },
+  "new_name": {
+   "type": "str"
+  },
+  "new_organization": {
+   "type": "str"
+  },
+  "organization": {
+   "type": "str"
+  },
+  "state": {
+   "type": "str"
+  }
+ }
+}

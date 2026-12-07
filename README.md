@@ -33,7 +33,7 @@ Ansible Automation Platform（AAP）の移行で、移行するリソースを�
 **コマンドの使い方**
 
 - [共通のオプション](#共通のオプション)
-- [info](#info) / [list](#list) / [絞り込み](#絞り込み) / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)） / [report](#report) / [plan](#plan)
+- [info](#info) / [list](#list) / [絞り込み](#絞り込み) / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)） / [report](#report) / [plan](#plan) / [export](#export)
 - [テスト](#テスト)
 
 ## 置き場所の全体像
@@ -539,7 +539,7 @@ python3 -m aapstats --help
 | 0 | 正常に終わった |
 | 1 | 接続または認証のエラー（接続できない、トークンが正しくない、権限がないなど） |
 | 2 | 引数や設定の誤り（存在しないプロファイル、存在しない列、日付の書き方の誤りなど） |
-| 3 | 判断シートに問題がある（`plan` で、判断の漏れ、書き方の誤り、矛盾が見つかった） |
+| 3 | 判断シートに問題がある（`plan` や `export` で、判断の漏れ、書き方の誤り、矛盾が見つかった） |
 | 130 | Ctrl+C で中断した |
 
 </details>
@@ -1108,6 +1108,64 @@ python3 -m aapstats --profile source plan --decisions 判断シート.csv --lang
 ```
 python3 -m aapstats --profile source plan --decisions 組織A.csv --decisions 組織B.csv
 ```
+
+</details>
+
+### export
+
+`plan` と同じ確認を行い、問題がなければ、移行するリソースを YAML のファイルに書き出します。問題があれば、何も書き出さずに終了コード 3 で終わります。書き出したファイルは、移行先でリソースを作る playbook（定義のリポジトリ）が読み込みます。
+
+```
+python3 -m aapstats --profile source export --decisions 判断シート.csv --output-dir export/
+```
+
+- 書き出し先は、空のディレクトリか、まだないディレクトリを指定します。空でないディレクトリに上書きするときは `--force` を付けます。
+- ファイルの権限は 600、ディレクトリの権限は 700 にします。認証情報の秘密でない入力値（ユーザー名や接続先など）を含むためです。
+- 項目名は、EE のモジュール（`ansible.controller` / `ansible.platform`）の引数名にそろえています。参照先は、ID ではなく名前で書きます。移行先では ID が変わるためです。
+
+**秘密の値**
+
+パスワードやトークンなど、秘密の値は書き出しません。代わりに、Ansible Vault の変数を参照する形で書きます（例：`"{{ vault_credentials['linux-ssh']['password'] }}"`）。入れる必要のある変数は、値を空にしたひな形 `vault_template.yml` に一覧で出します。値を入れてから、`ansible-vault encrypt` で暗号化して使います。
+
+- 認証情報: 認証情報タイプで秘密と定義された入力項目と、API が `$encrypted$` と返した入力項目
+- Authentication Method: 名前に PASSWORD、SECRET、TOKEN、KEY、PRIVATE を含む設定と、値が `$encrypted$` の設定
+
+**Jinja2 の式を含む値**
+
+移行元の値に含まれる `{{ }}`（カスタム認証情報タイプのインジェクター、`extra_vars`、ホストの変数など）には、Ansible の `!unsafe` の印を付けます。適用するときに Ansible が式を展開してしまい、移行先に別の値が登録されるのを防ぐためです。Vault の変数の参照には印を付けません。
+
+<details>
+<summary>書き出すファイルの一覧</summary>
+
+番号は、適用する順です。
+
+| ファイル | 変数 | モジュール |
+|---|---|---|
+| `01_organizations.yml` | `aap_organizations` | `ansible.platform.organization` |
+| `02_teams.yml` | `aap_teams` | `ansible.platform.team` |
+| `03_credential_types.yml` | `aap_credential_types` | `ansible.controller.credential_type` |
+| `04_credentials.yml` | `aap_credentials` | `ansible.controller.credential` |
+| `05_execution_environments.yml` | `aap_execution_environments` | `ansible.controller.execution_environment` |
+| `06_organization_settings.yml` | `aap_organization_settings` | `ansible.controller.organization`（既定の実行環境、Galaxy 認証情報、インスタンスグループ） |
+| `07_projects.yml` | `aap_projects` | `ansible.controller.project` |
+| `08_inventories.yml` | `aap_inventories` | `ansible.controller.inventory` |
+| `09_inventory_sources.yml` | `aap_inventory_sources` | `ansible.controller.inventory_source` |
+| `10_hosts.yml` | `aap_hosts` | `ansible.controller.host` |
+| `11_groups.yml` | `aap_groups` | `ansible.controller.group` |
+| `12_job_templates.yml` | `aap_job_templates` | `ansible.controller.job_template`（サーベイを含む） |
+| `13_workflow_job_templates.yml` | `aap_workflow_job_templates` | `ansible.controller.workflow_job_template`（ノードとつながり、承認ノードを含む） |
+| `14_schedules.yml` | `aap_schedules` | `ansible.controller.schedule` |
+| `15_team_roles.yml` | `aap_team_roles` | なし（下の注を参照） |
+| `16_authenticators.yml` | `aap_authenticators` | `ansible.platform.authenticator` |
+| `17_authenticator_maps.yml` | `aap_authenticator_maps` | `ansible.platform.authenticator_map` |
+| `vault_template.yml` | `vault_credentials`、`vault_authenticators` | 秘密の値のひな形 |
+| `mapping_values.yml` | `scm_urls`、`execution_environment_images`、`instance_groups` | 環境によって変わる値の一覧（置き換えの対応表の材料） |
+| `manifest.yml` | | 判断の一覧（判断、理由、判断者）、移行元、書き出した日時、plan のサマリー、確かめてほしいこと |
+
+- チームのロールを割り当てるモジュール（`role_team_assignment`）は、対象を ID で指定します。移行先では ID が変わるため、`15_team_roles.yml` には対象の種類と名前を書きます。適用するときに、名前から ID を引きます。
+- ホストとグループは、インベントリソースのない通常のインベントリだけを書き出します。インベントリソースで同期しているインベントリは、移行先で同期し直します。
+- 手動（manual）のプロジェクトの Playbook のファイルは書き出しません。移行先のサーバーに配置してください。
+- 外部の秘密情報管理と連携している認証情報は、その連携を書き出しません。書き出したときに、確かめてほしいこととして表示します。
 
 </details>
 
