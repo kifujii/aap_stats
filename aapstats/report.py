@@ -96,6 +96,10 @@ def _sf(item, *path):
     return cur
 
 
+# 最後のジョブが使った実行環境として参照しているテンプレートの、「使っているもの」の列での書き方
+FALLBACK_KIND = "ジョブテンプレート（最後のジョブが使った実行環境）"
+
+
 def _names(refs, status):
     names = sorted({n for s, _, n in refs if s == status and n})
     shown = "、".join(names[:MAX_NAMES])
@@ -338,6 +342,9 @@ class Judge:
         org_default = {o["id"]: o.get("default_environment") for o in self.ctx.items("organizations")}
         global_default = self._global_default_ee()
         unresolved = []
+        # 最後のジョブが使った実行環境としてだけ参照されるもの（実行環境 ID → テンプレート名）。
+        # 移行先では移行先の既定の実行環境が使われるため、移行の判定には使わない（plan とそろえる）
+        fallback = defaultdict(list)
         for t in self.ctx.items("job_templates"):
             if t.get("execution_environment"):
                 continue
@@ -357,7 +364,7 @@ class Judge:
 
             for t, ee in self.client.map_parallel(last_ee, unresolved):
                 if ee:
-                    refs[ee].append((self.st("job_template", t["id"]), "ジョブテンプレート（最後のジョブが使った実行環境）", t["name"]))
+                    fallback[ee].append(t["name"])
         if global_default:
             refs[global_default].append((MIGRATE, "全体の既定", "DEFAULT_EXECUTION_ENVIRONMENT"))
         for p in self.ctx.items("projects"):
@@ -372,7 +379,27 @@ class Judge:
         for e in self.ctx.items("execution_environments"):
             if e.get("managed"):
                 continue
-            self._from_refs("execution_environment", e, refs.get(e["id"], []), orgs.get(e.get("organization")))
+            org = orgs.get(e.get("organization"))
+            fb = sorted(set(fallback.get(e["id"], [])))
+            fb_used_by = [f"{FALLBACK_KIND}: {n}" for n in fb]
+            r = refs.get(e["id"], [])
+            if r:
+                self._from_refs("execution_environment", e, r, org)
+                if fb_used_by:
+                    row = self.items[-1]
+                    row["used_by"] = sorted(set(row["used_by"]) | set(fb_used_by))
+            elif fb:
+                self._put(
+                    "execution_environment",
+                    e,
+                    UNNEEDED,
+                    f"ジョブテンプレート（{_names([(UNNEEDED, '', n) for n in fb], UNNEEDED)}）の最後のジョブが使った実行環境としてだけ参照されている。"
+                    "これらのテンプレートには実行環境の指定がないため、移行先では移行先の既定の実行環境を使う",
+                    org,
+                    used_by=fb_used_by,
+                )
+            else:
+                self._from_refs("execution_environment", e, [], org)
 
     def credentials(self):
         refs = self._template_refs(None, multi=True)

@@ -153,6 +153,13 @@ def judged(*argv):
     return {(i["resource_type"], i["name"]): i for i in data["items"]}, data
 
 
+def judged_with(rts):
+    code, out, err = run_report("--format", "json", rts=rts)
+    assert code == 0, err
+    data = json.loads(out)
+    return {(i["resource_type"], i["name"]): i for i in data["items"]}, data
+
+
 class TestTemplates(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -198,10 +205,26 @@ class TestTemplates(unittest.TestCase):
         self.assertNotIn(("execution_environment", "control-plane"), self.items)
 
     def test_execution_environment_from_last_job(self):
+        """最後のジョブが使った実行環境としてだけ参照されるものは、移行先の既定を使うため移行不要候補（自動）にする。"""
         i = self.items[("execution_environment", "installer-default")]
-        self.assertEqual(i["suggestion_code"], "migrate")
-        self.assertIn("最後のジョブ", i["suggestion_reason"])
+        self.assertEqual(i["suggestion_code"], "unneeded")
+        self.assertEqual(i["decision_mode_code"], "auto")  # plan の「使われないため含めない」とそろえる
+        self.assertIn("移行先の既定の実行環境を使う", i["suggestion_reason"])
+        self.assertTrue(i["used_by"])
+        self.assertTrue(all("最後のジョブが使った実行環境" in u for u in i["used_by"]))
         self.assertEqual(self.code("execution_environment", "never-ee"), "unneeded")
+
+    def test_execution_environment_with_other_references(self):
+        """ほかの参照もある実行環境は、その参照で判定し、最後のジョブの参照元も「使っているもの」に残す。"""
+        rts = routes()
+        # main-proj のテンプレートはプロジェクトの既定で決まり、old-proj のテンプレートは最後のジョブの実行環境になる
+        rts[BASE + "projects/"]["results"][0]["default_environment"] = 7
+        items, _ = judged_with(rts)
+        i = items[("execution_environment", "installer-default")]
+        self.assertEqual(i["suggestion_code"], "migrate")  # 移行対象の active などが、プロジェクトの既定として使う
+        self.assertNotIn("最後のジョブ", i["suggestion_reason"])
+        self.assertTrue(any("最後のジョブが使った実行環境" in u for u in i["used_by"]))
+        self.assertTrue(any(u.startswith("プロジェクト: ") for u in i["used_by"]))
 
     def test_teams(self):
         c = self.code
