@@ -101,9 +101,18 @@ class Graph:
                 entry["required_by"].add(parent)
             if children:
                 if (kind, oid) in self.expanded:
+                    # 捨てる中身を作ったときに付けた「展開済み」の印は取り消す。
+                    # 残すと、木に一度も表示していないリソースが、あとで「上に展開済み」になる
+                    self._unmark(children)
                     return {"kind": kind, "id": oid, "name": name, "note": "（上に展開済み）", "children": []}
                 self.expanded.add((kind, oid))
         return {"kind": kind, "id": oid, "name": name, "note": note, "children": children}
+
+    def _unmark(self, children):
+        for c in children:
+            if c["children"]:
+                self.expanded.discard((c["kind"], c["id"]))
+                self._unmark(c["children"])
 
     def missing(self, kind, oid, parent):
         # 参照先が見えない（削除済み、または権限がない）
@@ -164,7 +173,8 @@ class Graph:
     def inventory_source(self, src, parent, include_inventory=False):
         children = []
         if include_inventory and src.get("inventory"):
-            children.append(self.inventory(src["inventory"], src["name"]))
+            # インベントリの子に、このインベントリソース自身を含めない（自分自身をたどらないため）
+            children.append(self.inventory(src["inventory"], src["name"], skip_source=src["id"]))
         if src.get("credential"):
             children.append(self.credential(src["credential"], src["name"]))
         if src.get("source_project"):
@@ -173,11 +183,11 @@ class Graph:
             children.append(self.ee(src["execution_environment"], src["name"]))
         return self.node("inventory_source", src["id"], src["name"], parent, note=src.get("source"), children=children)
 
-    def inventory(self, iid, parent):
+    def inventory(self, iid, parent, skip_source=None):
         i = self.by_id["inventories"].get(iid)
         if not i:
             return self.missing("inventory", iid, parent)
-        children = [self.inventory_source(s, i["name"]) for s in self.sources_by_inventory.get(iid, [])]
+        children = [self.inventory_source(s, i["name"]) for s in self.sources_by_inventory.get(iid, []) if s["id"] != skip_source]
         kind = i.get("kind") or "normal"
         note = f"{kind}、ホスト {i.get('total_hosts', 0)} 台"
         return self.node("inventory", iid, i["name"], parent, note=note, children=children)

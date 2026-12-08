@@ -191,5 +191,44 @@ class TestCommands(unittest.TestCase):
         self.assertEqual(self.run_cli(["deps", "project", "proj"])[0], 2)
 
 
+class FakeCtx:
+    def __init__(self, data):
+        self.data = data
+
+    def items(self, name):
+        return self.data.get(name, [])
+
+    def nodes_by_workflow(self):
+        out = {}
+        for n in self.data.get("workflow_job_template_nodes", []):
+            out.setdefault(n["workflow_job_template"], []).append(n)
+        return out
+
+
+class TestDepsTree(unittest.TestCase):
+    def test_inventory_sync_node_expands_its_inventory(self):
+        """ワークフローのインベントリの同期ノードは、同期先のインベントリを展開する（自分自身はたどらない）。"""
+        from aapstats.commands.deps import Graph
+
+        ctx = FakeCtx(
+            {
+                "workflow_job_templates": [{"id": 1, "name": "wf"}],
+                "workflow_job_template_nodes": [
+                    {"id": 5, "workflow_job_template": 1, "unified_job_template": 10, "summary_fields": {"unified_job_template": {"unified_job_type": "inventory_update", "name": "src"}}}
+                ],
+                "inventory_sources": [{"id": 10, "name": "src", "inventory": 3, "source": "scm", "source_project": 8}],
+                "inventories": [{"id": 3, "name": "scm-inv", "total_hosts": 1}],
+                "projects": [{"id": 8, "name": "proj", "scm_type": "git", "scm_url": "https://git.example.com/p.git"}],
+            }
+        )
+        g = Graph(ctx)
+        g.root = "wf"
+        tree = g.workflow(1)
+        src = tree["children"][0]
+        self.assertEqual((src["kind"], src["note"]), ("inventory_source", "scm"))
+        self.assertEqual([(c["kind"], c["name"]) for c in src["children"]], [("inventory", "scm-inv"), ("project", "proj")])
+        self.assertEqual(src["children"][0]["children"], [])  # インベントリの子に、同じインベントリソースを含めない
+
+
 if __name__ == "__main__":
     unittest.main()
