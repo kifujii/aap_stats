@@ -170,6 +170,7 @@ def build_parser():
         description="判断シート（report の CSV に判断を書き込んだもの）を取り込み、移行するリソースの一覧と、"
         "それぞれを移行する理由を出します。判断の漏れ、書き方の誤り、矛盾があれば一覧で示し、終了コード 3 で終わります。",
         epilog="例:\n  aapstats --profile source plan --decisions 判断シート.csv\n"
+        "  aapstats --profile source plan --decisions 判断シート.csv --annotate 判断シート_確認結果.csv\n"
         "  aapstats --profile source plan --decisions 組織A.csv --decisions 組織B.csv --format csv -o plan.csv",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

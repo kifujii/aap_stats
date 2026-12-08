@@ -137,3 +137,96 @@ class TestPlan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def run_plan_annotate(out_path, *sheets):
+    c, _ = make_client(routes())
+    out, err = io.StringIO(), io.StringIO()
+    argv = ["plan", "--annotate", out_path]
+    for s in sheets:
+        argv += ["--decisions", s]
+    with mock.patch("aapstats.cli.load_settings", return_value=c.settings), mock.patch("aapstats.client.AapClient", return_value=c), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+        code = cli.main(argv)
+    return code, err.getvalue()
+
+
+def read_csv(path, encoding):
+    with open(path, encoding=encoding, newline="") as f:
+        rows = list(csv.reader(f))
+    head = rows[0]
+    return head, [dict(zip(head, r)) for r in rows[1:]]
+
+
+class TestAnnotate(unittest.TestCase):
+    """plan --annotate（判断シートに plan の結果を書き込む）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def path(self, name):
+        return os.path.join(self.tmp.name, name)
+
+    def by_name(self, rows):
+        return {(r["リソースの種類"], r["名前"]): r for r in rows}
+
+    def test_annotate_marks_rows_and_keeps_encoding(self):
+        make_sheet(self.path("sheet.csv"), overrides={"active": "", "in-live-wf": "移行しない"})  # cp932 で保存される
+        code, err = run_plan_annotate(self.path("out.csv"), self.path("sheet.csv"))
+        self.assertEqual(code, 3, err)
+        head, rows = read_csv(self.path("out.csv"), "cp932")  # 元の判断シートと同じ文字コード
+        self.assertEqual(head[:4], ["確認の結果", "問題の内容", "plan での扱い", "移行する理由"])
+        self.assertIn("判断", head)  # 元の列は残す
+        r = self.by_name(rows)
+        self.assertEqual(r[("ジョブテンプレート", "active")]["確認の結果"], "エラー")
+        self.assertIn("まだ判断していない", r[("ジョブテンプレート", "active")]["問題の内容"])
+        self.assertEqual(r[("ジョブテンプレート", "active")]["plan での扱い"], "未判断")
+        self.assertIn("live-wf", r[("ジョブテンプレート", "in-live-wf")]["問題の内容"])
+        ok = r[("ジョブテンプレート", "sched-only")]
+        self.assertEqual((ok["確認の結果"], ok["plan での扱い"]), ("OK", "移行する（人が判断）"))
+        self.assertEqual(r[("プロジェクト", "main-proj")]["plan での扱い"], "移行する（依存で含める）")
+        self.assertIn("が使う", r[("プロジェクト", "main-proj")]["移行する理由"])
+        self.assertEqual(r[("ジョブテンプレート", "never")]["plan での扱い"], "移行しない（人が判断）")
+        # 判断シートにないが、依存で含めるリソースは末尾に足す
+        self.assertEqual(r[("スケジュール", "nightly")]["plan での扱い"], "移行する（依存で含める）")
+        self.assertEqual(r[("組織", "Org1")]["plan での扱い"], "移行する（依存で含める）")
+        self.assertNotIn(("インベントリソース", "src"), r)  # src を使う active が未判断のため、まだ含まれない
+
+    def test_annotated_sheet_can_be_used_as_next_input(self):
+        """出した CSV に判断を書き直して、そのまま次の plan に使える。足した列は入れ替わり、増えない。"""
+        make_sheet(self.path("sheet.csv"), overrides={"active": ""})
+        run_plan_annotate(self.path("round1.csv"), self.path("sheet.csv"))
+        head, rows = read_csv(self.path("round1.csv"), "cp932")
+        for r in rows:
+            if r["名前"] == "active":
+                r["判断"] = "移行"
+        with open(self.path("round1.csv"), "w", encoding="cp932", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(head)
+            w.writerows([[r[h] for h in head] for r in rows])
+        code, err = run_plan_annotate(self.path("round2.csv"), self.path("round1.csv"))
+        self.assertEqual(code, 0, err)
+        head2, rows2 = read_csv(self.path("round2.csv"), "cp932")
+        self.assertEqual(head2.count("確認の結果"), 1)
+        keys = [(r["リソースの種類"], r["名前"]) for r in rows2]
+        self.assertEqual(len(keys), len(set(keys)))  # 前回足した行（依存で含めるもの）が重複しない
+        self.assertIn(("インベントリソース", "src"), keys)  # active を移行にしたので、src が依存で含まれる
+        self.assertTrue(all(r["確認の結果"] == "OK" for r in rows2))
+        self.assertEqual(self.by_name(rows2)[("ジョブテンプレート", "active")]["plan での扱い"], "移行する（人が判断）")
+
+    def test_multiple_sheets_add_source_columns(self):
+        header, body = make_sheet(self.path("all.csv"))
+        c = {h: i for i, h in enumerate(header)}
+        a = [r for r in body if r[c["リソースの種類"]] == "ジョブテンプレート"]
+        b = [r for r in body if r[c["リソースの種類"]] != "ジョブテンプレート"]
+        for name, part in (("a.csv", a), ("b.csv", b)):
+            with open(self.path(name), "w", encoding="utf-8-sig", newline="") as f:
+                csv.writer(f).writerows([header] + part)
+        code, err = run_plan_annotate(self.path("out.csv"), self.path("a.csv"), self.path("b.csv"))
+        self.assertEqual(code, 0, err)
+        head, rows = read_csv(self.path("out.csv"), "utf-8-sig")
+        self.assertEqual(head[4:6], ["判断シートのファイル", "行"])
+        r = self.by_name(rows)
+        self.assertEqual(r[("ジョブテンプレート", "active")]["判断シートのファイル"], "a.csv")
+        self.assertEqual(r[("プロジェクト", "main-proj")]["判断シートのファイル"], "b.csv")
+        self.assertTrue(r[("プロジェクト", "main-proj")]["行"].isdigit())

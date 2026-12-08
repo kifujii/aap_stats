@@ -70,6 +70,11 @@ def run(client, args, renderer):
     sheet = read_sheets(args.decisions, TYPE_LABEL)
     plan = compute(client, sheet, client.settings.unused_days)
     summary, problems, resources, skipped = build_rows(plan)
+    if getattr(args, "annotate", None):
+        from ..annotate import write
+
+        n = write(plan, args.decisions, args.annotate)
+        log.info("plan の結果を書き込んだ判断シートを保存しました: %s（%d 行。「確認の結果」の列で絞り込むと、直す行が分かります）", args.annotate, n)
 
     if renderer.fmt == "json":
         import json
@@ -92,3 +97,9 @@ def run(client, args, renderer):
 
 def add_arguments(parser):
     parser.add_argument("--decisions", action="append", required=True, metavar="CSV", help="判断を書き込んだ判断シート（複数指定可）")
+    parser.add_argument(
+        "--annotate",
+        metavar="CSV",
+        help="判断シートの各行の先頭に plan の結果（確認の結果、問題の内容、plan での扱い、移行する理由）を足した CSV を書き出す。"
+        "この CSV に判断を書き直して、そのまま次の plan の --decisions に指定できる",
+    )
