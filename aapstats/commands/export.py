@@ -13,7 +13,7 @@ from ..errors import EXIT_DECISIONS, EXIT_OK, ConfigError
 from ..export import FILES, Exporter, build_manifest, write
 from ..plan import compute
 from ..report import TYPE_LABEL
-from .plan import PROBLEM_COLUMNS, SUMMARY_COLUMNS, build_rows
+from .plan import MODIFICATION_COLUMNS, PROBLEM_COLUMNS, SUMMARY_COLUMNS, build_rows, modification_rows, yes_no
 
 log = logging.getLogger("aapstats")
 
@@ -24,8 +24,9 @@ def run(client, args, renderer):
         raise ConfigError(f"書き出し先 {outdir} は空ではありません。別のディレクトリを指定するか、上書きするときは --force を付けてください")
 
     sheet = read_sheets(args.decisions, TYPE_LABEL)
-    plan = compute(client, sheet, client.settings.unused_days)
+    plan = compute(client, sheet, client.settings.unused_days, modifications=args.modifications)
     summary, problems, resources, skipped = build_rows(plan)
+    mods = modification_rows(plan)
 
     if plan.errors:
         renderer.document(
@@ -34,12 +35,14 @@ def run(client, args, renderer):
                 ("problems", f"■ 問題（エラー {len(plan.errors)} 件）", problems, PROBLEM_COLUMNS),
             ]
         )
-        log.error("判断シートに問題が %d 件あるため、書き出しませんでした。plan で問題を確かめて直してください", len(plan.errors))
+        log.error("判断シートか修正シートに問題が %d 件あるため、書き出しませんでした。plan で問題を確かめて直してください", len(plan.errors))
         return EXIT_DECISIONS
 
     exporter = Exporter(client, plan)
     data = exporter.build()
-    manifest = build_manifest(client, plan, summary, args.decisions)
+    manifest = build_manifest(client, plan, summary, args.decisions, args.modifications, mods)
+    if plan.modifications is not None:
+        manifest["new_organizations"] = list(plan.modifications.new_orgs)
     write(outdir, data, exporter, manifest)
 
     rows = [{"file": fname, "variable": var, "module": module or "（適用時に ID を引く）", "count": len(data[var])} for fname, var, module in FILES]
@@ -49,6 +52,8 @@ def run(client, args, renderer):
         {"file": "manifest.yml", "variable": "", "module": "（判断の記録）", "count": len(manifest["decisions"])},
     ]
     sections = [("files", f"■ 書き出したファイル（{outdir}）", rows, ["file", "variable", "module", "count"])]
+    if mods:
+        sections.append(("modifications", f"■ 当てた修正（{len(mods)} 件。manifest.yml に記録）", yes_no(mods), MODIFICATION_COLUMNS))
     if exporter.warnings:
         sections.append(("warnings", f"■ 確かめてほしいこと（{len(exporter.warnings)} 件）", [{"message": w} for w in exporter.warnings], ["message"]))
     if problems:
@@ -60,5 +65,11 @@ def run(client, args, renderer):
 
 def add_arguments(parser):
     parser.add_argument("--decisions", action="append", required=True, metavar="CSV", help="判断を書き込んだ判断シート（複数指定可）")
+    parser.add_argument(
+        "--modifications",
+        action="append",
+        metavar="CSV",
+        help="移行するときに名前・組織・設定を直す修正シート（複数指定可）。plan で確かめたものと同じものを指定する",
+    )
     parser.add_argument("--output-dir", required=True, metavar="DIR", help="書き出し先のディレクトリ（空か、まだないもの）")
     parser.add_argument("--force", action="store_true", help="書き出し先が空でなくても上書きする")

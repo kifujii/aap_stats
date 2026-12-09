@@ -204,7 +204,14 @@ LABELS_JA = {
     "unused_auto": "使われないため含めない",
     "level": "区分",
     "message": "内容",
-    "where": "判断シートの場所",
+    "where": "シートの場所",
+    # plan / export: 修正シート（R12-8）
+    "change": "修正の内容",
+    "modification_reason": "修正の理由",
+    "modified_by_person": "修正者",
+    "migrated": "移行する",
+    "before": "直す前の値",
+    "after": "直したあとの値",
     # export（R14）
     "file": "ファイル",
     "variable": "変数",

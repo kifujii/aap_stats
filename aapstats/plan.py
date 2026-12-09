@@ -6,6 +6,9 @@
 4. 人が「移行」と判断したものを起点に、deps と同じたどり方（Graph）で、一緒に必要なリソースを集める
 5. 「移行しない」と判断したのに、移行するものが使っている場合を矛盾として知らせる
 
+修正シート（R12-8）があれば、AAP から読んだ内容に修正を当ててから 2 以降を計算し、
+修正したあとの状態で、移行先で作れない組み合わせ（組織の食い違い、名前の重複）を確かめる。
+
 問題は「エラー」（export を止める）と「警告」（止めないが確かめてほしい）に分ける。
 """
 
@@ -78,6 +81,7 @@ class Plan:
     items: List[dict] = field(default_factory=list)  # 判定の行（report と同じ）
     ctx: Optional[Context] = None
     graph: Optional[Graph] = None
+    modifications: Optional[object] = None  # modifications.Result
 
     @property
     def errors(self):
@@ -96,7 +100,8 @@ def prefetch_names(client):
     return names
 
 
-def compute(client, sheet: Sheet, unused_days=90) -> Plan:
+def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
+    """modifications: 修正シートのパスの一覧（なければ None）。"""
     plan = Plan()
     for p in sheet.problems:
         plan.problems.append(Problem(ERROR, p.message, where=f"{p.file} の {p.line} 行目", file=p.file, line=p.line))
@@ -104,6 +109,8 @@ def compute(client, sheet: Sheet, unused_days=90) -> Plan:
     ctx = Context(client)
     ctx.prefetch(prefetch_names(client))
     plan.ctx = ctx
+    if modifications:
+        _apply_modifications(plan, ctx, modifications)
     # 判断のしかたを report と同じ判定で決める。提案は使わないので、実行回数の問い合わせは省く
     items = Judge(ctx, unused_days, datetime.now(timezone.utc), check_failures=False).run()
     plan.items = items
@@ -115,7 +122,8 @@ def compute(client, sheet: Sheet, unused_days=90) -> Plan:
         if item is None:
             plan.add(ERROR, "判断シートにあるが、AAP に見つからない（削除された可能性がある）", e.resource_type, e.id, e.name, e)
             continue
-        if e.name and item["name"] != e.name:
+        renamed_from = {m.before for m in plan.modifications.applied if (m.kind, m.id) == key and m.field == "name"} if plan.modifications is not None else set()
+        if e.name and item["name"] != e.name and e.name not in renamed_from:
             plan.add(WARNING, f"判断シートの名前（{e.name}）と AAP の名前が違う。ID で対応づけた", e.resource_type, e.id, item["name"], e)
 
     # --- 人が判断する行の判断を確かめる
@@ -201,7 +209,133 @@ def compute(client, sheet: Sheet, unused_days=90) -> Plan:
 
     _check_teams(plan, ctx)
     _check_authenticator_maps(plan, ctx)
+    _check_ambiguous_refs(plan, ctx)
+    if plan.modifications is not None:
+        _check_after_modifications(plan, ctx)
     return plan
+
+
+def _apply_modifications(plan, ctx, paths):
+    from . import modifications as M
+
+    mods, problems = M.read(paths)
+    res = M.apply(ctx, mods)
+    plan.modifications = res
+    for p in problems + res.problems:
+        m = p.mod
+        plan.add(ERROR if p.level == "error" else WARNING, f"修正シート: {p.message}", m.kind if m else None, m.id if m else None, (m.resource_name or m.name) if m else None, m)
+
+
+ORG_KINDS = {
+    "project": "projects",
+    "inventory": "inventories",
+    "credential": "credentials",
+    "job_template": "job_templates",
+    "workflow_job_template": "workflow_job_templates",
+    "team": "teams",
+    "execution_environment": "execution_environments",
+}
+
+
+def _check_after_modifications(plan, ctx):
+    """修正したあとの状態で、移行先で作れない組み合わせを確かめる（R12-8-3）。"""
+    res = plan.modifications
+    org_name = {o["id"]: o["name"] for o in ctx.items("organizations")}
+    by = {kind: {x["id"]: x for x in ctx.items(plural)} for kind, plural in ORG_KINDS.items()}
+    inc = plan.included
+
+    # 修正したのに移行しないリソース（修正は書き出しに表れない）
+    for kind, oid in sorted(res.touched):
+        if (kind, oid) not in inc:
+            m = next(m for m in res.applied if (m.kind, m.id) == (kind, oid))
+            plan.add(WARNING, "修正シート: このリソースは移行しないため、修正は書き出しに表れない", kind, oid, m.resource_name, m)
+
+    def org_of(kind, oid):
+        x = by.get(kind, {}).get(oid) or {}
+        return x.get("organization")
+
+    touched = res.touched
+
+    # ジョブテンプレートとプロジェクト・インベントリの組織（どちらかを修正したときだけ確かめる）
+    for (kind, oid) in list(inc):
+        if kind != "job_template":
+            continue
+        t = by["job_template"].get(oid) or {}
+        t_org = t.get("organization")
+        pid = t.get("project")
+        iid = t.get("inventory")
+        if not ({("job_template", oid), ("project", pid), ("inventory", iid)} & touched):
+            continue
+        # 組織のないテンプレートは、移行先でもプロジェクトを組織で絞らずに探す
+        if t_org is not None and pid and ("project", pid) in inc and org_of("project", pid) != t_org:
+            p = by["project"][pid]
+            plan.add(
+                ERROR,
+                f"ジョブテンプレートの組織（{org_name.get(t_org)}）と、使うプロジェクト {p['name']} の組織（{org_name.get(p.get('organization'))}）が違う。"
+                "移行先ではプロジェクトをテンプレートの組織の中で探すため、テンプレートを作れない。修正シートで、テンプレートの組織もそろえてください",
+                "job_template",
+                oid,
+                t.get("name"),
+            )
+        if iid and ("inventory", iid) in inc and org_of("inventory", iid) not in (None, t_org):
+            i = by["inventory"][iid]
+            plan.add(
+                WARNING,
+                f"ジョブテンプレートの組織（{org_name.get(t_org)}）と、使うインベントリ {i['name']} の組織（{org_name.get(i.get('organization'))}）が違う。"
+                "移行先でも、組織をまたいで使う権限が要る",
+                "job_template",
+                oid,
+                t.get("name"),
+            )
+
+    # インベントリソースが使うプロジェクトの組織（移行先では、インベントリの組織の中でプロジェクトを探す）
+    srcs = {x["id"]: x for x in ctx.items("inventory_sources")}
+    for (kind, oid) in list(inc):
+        if kind != "inventory_source":
+            continue
+        src = srcs.get(oid) or {}
+        iid, pid = src.get("inventory"), src.get("source_project")
+        if not pid or not ({("inventory_source", oid), ("project", pid), ("inventory", iid)} & touched):
+            continue
+        i_org = org_of("inventory", iid)
+        if i_org is not None and org_of("project", pid) != i_org:
+            p = by["project"].get(pid) or {}
+            plan.add(
+                ERROR,
+                f"インベントリソースのインベントリの組織（{org_name.get(i_org)}）と、使うプロジェクト {p.get('name')} の組織（{org_name.get(p.get('organization'))}）が違う。"
+                "移行先ではプロジェクトをインベントリの組織の中で探すため、インベントリソースを作れない。修正シートで、インベントリの組織もそろえてください",
+                "inventory_source",
+                oid,
+                src.get("name"),
+            )
+
+    # 組織どうしの名前の重なり（移行先では 1 つの組織にまとまってしまう）
+    orgs = {}
+    for (k, oid) in inc:
+        if k == "organization":
+            orgs.setdefault(org_name.get(oid), []).append(oid)
+    for name, ids in orgs.items():
+        if len(ids) > 1 and any(("organization", i) in touched for i in ids):
+            plan.add(ERROR, f"修正したあと、同じ名前の組織「{name}」が {len(ids)} つになる", "organization", ids[0], name)
+
+    # 同じ組織に同じ名前が 2 つ（移行先では作れない、または取り違える）
+    for kind in ORG_KINDS:
+        seen = {}
+        for (k, oid) in inc:
+            if k != kind:
+                continue
+            x = by[kind].get(oid) or {}
+            key = (x.get("name"), x.get("organization"))
+            seen.setdefault(key, []).append(oid)
+        for (name, org), ids in seen.items():
+            if len(ids) > 1 and any((kind, i) in res.touched for i in ids):
+                plan.add(
+                    ERROR,
+                    f"修正したあと、組織 {org_name.get(org)} に同じ名前「{name}」の{KIND_LABEL.get(kind, kind)}が {len(ids)} つになる（ID {', '.join(map(str, sorted(ids)))}）",
+                    kind,
+                    ids[0],
+                    name,
+                )
 
 
 def _managed_keys(ctx):
@@ -240,6 +374,66 @@ ROLE_KIND = {
     "execution_environment": "execution_environment",
     "organization": "organization",
 }
+
+
+# 移行先のモジュールが、組織で絞らずに名前だけで探す参照（ansible.controller 4.7 で確認）
+# 参照する種類 → [(項目, 参照先の種類)]。"credentials" はテンプレートの summary_fields.credentials
+GLOBAL_REFS = {
+    "job_template": [("inventory", "inventory"), ("execution_environment", "execution_environment"), ("webhook_credential", "credential"), ("credentials", "credential")],
+    "workflow_job_template": [("inventory", "inventory"), ("webhook_credential", "credential")],
+    "schedule": [("inventory", "inventory")],
+    "project": [("credential", "credential"), ("signature_validation_credential", "credential"), ("default_environment", "execution_environment")],
+    "inventory_source": [("credential", "credential"), ("execution_environment", "execution_environment")],
+}
+REF_PLURAL = {"inventory": "inventories", "credential": "credentials", "execution_environment": "execution_environments"}
+SRC_PLURAL = {"job_template": "job_templates", "workflow_job_template": "workflow_job_templates", "schedule": "schedules", "project": "projects", "inventory_source": "inventory_sources"}
+
+
+def _check_ambiguous_refs(plan, ctx):
+    """移行するリソースが名前で参照するもの（インベントリ、認証情報、実行環境）と同じ名前のものが、ほかにも移行先にできるならエラーにする。
+
+    移行先のモジュールは、これらを組織で絞らずに名前だけで探すため、同じ名前が 2 つあると「2 items, expected 1」で失敗する。
+    移行するものと、組み込みのもの（移行先にも最初からある）を数える。
+    """
+    inc = plan.included
+    org_name = {o["id"]: o["name"] for o in ctx.items("organizations")}
+    by = {k: {x["id"]: x for x in ctx.items(p)} for k, p in REF_PLURAL.items()}
+    pool = {}  # (参照先の種類, 名前) → [ID]
+    for kind, objs in by.items():
+        for oid, x in objs.items():
+            if (kind, oid) in inc or x.get("managed"):
+                pool.setdefault((kind, x.get("name")), []).append(oid)
+    for src_kind, refs in GLOBAL_REFS.items():
+        for src in ctx.items(SRC_PLURAL[src_kind]):
+            if (src_kind, src["id"]) not in inc:
+                continue
+            seen = set()  # 同じリソースに同じエラーを 2 回出さない
+            for field, ref_kind in refs:
+                if field == "credentials":
+                    ids = [c.get("id") for c in (src.get("summary_fields") or {}).get("credentials") or [] if isinstance(c, dict)]
+                else:
+                    ids = [src.get(field)] if src.get(field) else []
+                for rid in ids:
+                    ref = by[ref_kind].get(rid)
+                    if not ref:
+                        continue
+                    same = pool.get((ref_kind, ref.get("name")), [])
+                    if len(same) < 2 or (ref_kind, ref.get("name")) in seen:
+                        continue
+                    seen.add((ref_kind, ref.get("name")))
+                    orgs = []
+                    for i in same:
+                        x = by[ref_kind][i]
+                        orgs.append("組み込み" if x.get("managed") else (org_name.get(x.get("organization")) or "組織なし"))
+                    label = KIND_LABEL.get(ref_kind, ref_kind)
+                    plan.add(
+                        ERROR,
+                        f"使う{label}「{ref.get('name')}」と同じ名前の{label}が、移行先に {len(same)} つできる（{'、'.join(orgs)}）。"
+                        f"移行先では{label}を名前だけで探すため、作れない。修正シートで、どちらかの{label}の名前を変えてください",
+                        src_kind,
+                        src["id"],
+                        src.get("name"),
+                    )
 
 
 def _check_teams(plan, ctx):
@@ -285,9 +479,29 @@ def _check_authenticator_maps(plan, ctx):
         return
     teams = {inc.name for (kind, _), inc in plan.included.items() if kind == "team"}
     orgs = {inc.name for (kind, _), inc in plan.included.items() if kind == "organization"}
+    from .modifications import rename_team
+
+    res = plan.modifications
+    renames = res.renames if res is not None else {}
+    org_name = {o["id"]: o["name"] for o in ctx.items("organizations")}
+    team_org = {}  # 直したあとのチームの名前 → 直したあとの組織の名前
+    for (kind, oid), inc in plan.included.items():
+        if kind == "team":
+            t = next((x for x in ctx.items("teams") if x["id"] == oid), {})
+            team_org.setdefault(inc.name, set()).add(org_name.get(t.get("organization")))
     for m in maps:
         if m.get("authenticator") not in auths:
             continue
+        # 修正シートで名前を直したチームや組織は、直したあとの名前で比べる
+        m = {**m, "team": rename_team(res, m.get("team"), m.get("organization")), "organization": renames.get("organization", {}).get(m.get("organization"), m.get("organization"))}
+        if res is not None and m.get("map_type") == "team" and m.get("team") in team_org and m.get("organization") not in team_org[m["team"]]:
+            plan.add(
+                WARNING,
+                f"マッピング「{m.get('name')}」は組織「{m.get('organization')}」のチーム「{m['team']}」を指しているが、修正シートでチームの組織を移した。移行先でマッピングの組織を直してください",
+                "authenticator",
+                m.get("authenticator"),
+                None,
+            )
         if m.get("map_type") == "team" and m.get("team") and m["team"] not in teams:
             plan.add(WARNING, f"マッピング「{m.get('name')}」が、移行しないチーム「{m['team']}」を指している", "authenticator", m.get("authenticator"), None)
         if m.get("map_type") in ("team", "organization") and m.get("organization") and m["organization"] not in orgs:

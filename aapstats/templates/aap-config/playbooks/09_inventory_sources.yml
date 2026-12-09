@@ -59,7 +59,7 @@
       organization: "{{ item.organization | default(omit) }}"
       wait: true
       timeout: "{{ aap_inventory_sync_timeout | default(600) }}"
-    when: aap_sync_inventory_sources | default(true) | bool
+    when: (aap_sync_inventory_sources | default(true) | bool) and not ansible_check_mode
     loop: "{{ aap_inventory_sources if not (aap_only | default([])) else (aap_inventory_sources | selectattr('name', 'in', aap_only) | list) }}"
     loop_control:
       label: "{{ item.inventory }} / {{ item.name }}"
