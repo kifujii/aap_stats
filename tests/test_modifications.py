@@ -330,5 +330,35 @@ class TestExportNames(Base):
         self.assertTrue(all("migrated" in m for m in manifest["modifications"]))
 
 
+class TestAmbiguousRefs(Base):
+    """移行先のモジュールが名前だけで探す参照（インベントリ、認証情報、実行環境）の重なり。"""
+
+    def test_renamed_credential_collides(self):
+        # scm-main（プロジェクト main-proj が使う）の名前を ssh（テンプレート active が使う）にすると、どちらも作れない
+        code, data, _ = self.plan(self.mods("amb.csv", [["認証情報", "22", "scm-main", "名前", "ssh", "", ""]]))
+        self.assertEqual(code, 3)
+        hits = [x for x in data["problems"] if "同じ名前の認証情報" in x["message"]]
+        self.assertEqual({(x["kind"], x["name"]) for x in hits}, {("job_template", "active"), ("project", "main-proj")}, hits)
+        self.assertIn("Org1", hits[0]["message"])
+
+    def test_same_inventory_name_in_source_without_modifications(self):
+        # 移行元で、別の組織に同じ名前のインベントリがあり、どちらも移行する
+        r = mod_routes()
+        base = [k for k in r if k.endswith("inventories/")][0][: -len("inventories/")]
+        r[base + "organizations/"]["results"].append({"id": 2, "name": "Org2", "related": {}})
+        r[base + "inventories/"]["results"][1].update({"name": "inv", "organization": 2})
+        sheet = os.path.join(self.tmp.name, "amb_sheet.csv")
+        make_sheet(sheet, overrides={"unused-inv": "移行"})
+        c, _ = make_client(r)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("aapstats.cli.load_settings", return_value=c.settings), mock.patch("aapstats.client.AapClient", return_value=c), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = cli.main(["plan", "--decisions", sheet, "--format", "json"])
+        data = json.loads(out.getvalue())
+        self.assertEqual(code, 3, err.getvalue())
+        hits = [x for x in data["problems"] if "同じ名前のインベントリ" in x["message"]]
+        self.assertTrue(any(x["name"] == "active" for x in hits), data["problems"])
+        self.assertIn("Org2", hits[0]["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

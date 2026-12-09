@@ -209,6 +209,7 @@ def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
 
     _check_teams(plan, ctx)
     _check_authenticator_maps(plan, ctx)
+    _check_ambiguous_refs(plan, ctx)
     if plan.modifications is not None:
         _check_after_modifications(plan, ctx)
     return plan
@@ -373,6 +374,66 @@ ROLE_KIND = {
     "execution_environment": "execution_environment",
     "organization": "organization",
 }
+
+
+# 移行先のモジュールが、組織で絞らずに名前だけで探す参照（ansible.controller 4.7 で確認）
+# 参照する種類 → [(項目, 参照先の種類)]。"credentials" はテンプレートの summary_fields.credentials
+GLOBAL_REFS = {
+    "job_template": [("inventory", "inventory"), ("execution_environment", "execution_environment"), ("webhook_credential", "credential"), ("credentials", "credential")],
+    "workflow_job_template": [("inventory", "inventory"), ("webhook_credential", "credential")],
+    "schedule": [("inventory", "inventory")],
+    "project": [("credential", "credential"), ("signature_validation_credential", "credential"), ("default_environment", "execution_environment")],
+    "inventory_source": [("credential", "credential"), ("execution_environment", "execution_environment")],
+}
+REF_PLURAL = {"inventory": "inventories", "credential": "credentials", "execution_environment": "execution_environments"}
+SRC_PLURAL = {"job_template": "job_templates", "workflow_job_template": "workflow_job_templates", "schedule": "schedules", "project": "projects", "inventory_source": "inventory_sources"}
+
+
+def _check_ambiguous_refs(plan, ctx):
+    """移行するリソースが名前で参照するもの（インベントリ、認証情報、実行環境）と同じ名前のものが、ほかにも移行先にできるならエラーにする。
+
+    移行先のモジュールは、これらを組織で絞らずに名前だけで探すため、同じ名前が 2 つあると「2 items, expected 1」で失敗する。
+    移行するものと、組み込みのもの（移行先にも最初からある）を数える。
+    """
+    inc = plan.included
+    org_name = {o["id"]: o["name"] for o in ctx.items("organizations")}
+    by = {k: {x["id"]: x for x in ctx.items(p)} for k, p in REF_PLURAL.items()}
+    pool = {}  # (参照先の種類, 名前) → [ID]
+    for kind, objs in by.items():
+        for oid, x in objs.items():
+            if (kind, oid) in inc or x.get("managed"):
+                pool.setdefault((kind, x.get("name")), []).append(oid)
+    for src_kind, refs in GLOBAL_REFS.items():
+        for src in ctx.items(SRC_PLURAL[src_kind]):
+            if (src_kind, src["id"]) not in inc:
+                continue
+            seen = set()  # 同じリソースに同じエラーを 2 回出さない
+            for field, ref_kind in refs:
+                if field == "credentials":
+                    ids = [c.get("id") for c in (src.get("summary_fields") or {}).get("credentials") or [] if isinstance(c, dict)]
+                else:
+                    ids = [src.get(field)] if src.get(field) else []
+                for rid in ids:
+                    ref = by[ref_kind].get(rid)
+                    if not ref:
+                        continue
+                    same = pool.get((ref_kind, ref.get("name")), [])
+                    if len(same) < 2 or (ref_kind, ref.get("name")) in seen:
+                        continue
+                    seen.add((ref_kind, ref.get("name")))
+                    orgs = []
+                    for i in same:
+                        x = by[ref_kind][i]
+                        orgs.append("組み込み" if x.get("managed") else (org_name.get(x.get("organization")) or "組織なし"))
+                    label = KIND_LABEL.get(ref_kind, ref_kind)
+                    plan.add(
+                        ERROR,
+                        f"使う{label}「{ref.get('name')}」と同じ名前の{label}が、移行先に {len(same)} つできる（{'、'.join(orgs)}）。"
+                        f"移行先では{label}を名前だけで探すため、作れない。修正シートで、どちらかの{label}の名前を変えてください",
+                        src_kind,
+                        src["id"],
+                        src.get("name"),
+                    )
 
 
 def _check_teams(plan, ctx):
