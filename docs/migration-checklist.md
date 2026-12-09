@@ -6,7 +6,8 @@ AAP と GitLab を、移行元から移行先へ移すときの作業を、時�
 
 | 資料 | 内容 |
 |---|---|
-| aapstats の README | 移行元での判断シート（`report`）、判断の確認（`plan`）、書き出し（`export`、`gitlab-export`） |
+| [移行の手順書](migration-runbook.md) | 移行の当日に、どのサーバーで、どのコマンドを実行し、何を確かめるか |
+| aapstats の README | 移行元での判断シート（`report`）、判断の確認（`plan`）、書き出し（`export`、`gitlab-export`）、組み立て（`bundle`） |
 | gitlab-config の README | 移行先の GitLab への適用 |
 | aap-config の README | 移行先の AAP への適用 |
 
@@ -32,49 +33,39 @@ AAP と GitLab を、移行元から移行先へ移すときの作業を、時�
 
 - [ ] aapstats で判断シートを作り（`report`）、各リソースを移すかどうかを記入してもらう
 - [ ] 判断に矛盾がないことを確かめる（`plan` で問題が 0 件）
-- [ ] AAP の定義を書き出す（`export`）
-  - 組織に属さない認証情報があると警告が出ます。移行先での持ち主を決めておきます（aap-config の `aap_credential_default_owner`）。
 - [ ] 移行元の GitLab のユーザーに、公開メールアドレスを設定する
   - ユーザー自身がプロフィールの「Public email」で設定するか、管理者が API（`PUT /users/:id` の `public_email`）で設定します。
-- [ ] GitLab の定義とプロジェクトを書き出す（`gitlab-export`）
-- [ ] `gitlab-export` の書き出し先の `manifest.yml` で、「確かめてほしいこと」がないか確かめる
-  - 公開メールアドレスが空のユーザーや、エクスポートに失敗したプロジェクトがあると、ここに出ます。
-- [ ] 書き出したものを、移行先に運ぶ
-  - 書き出したものには、お客様のデータ（プロジェクトの中身）が入っています。運ぶ媒体の扱いに注意し、移行が終わったら消します。
+- [ ] 書き出しと組み立てを一度試す（手順書の A-4。`export`、`gitlab-export`、`bundle`）
+  - `export` で、組織に属さない認証情報があると警告が出ます。移行先での持ち主を決めておきます。
+  - `gitlab-export` の「確かめてほしいこと」に、公開メールアドレスが空のユーザーや、エクスポートに失敗したプロジェクトが出ていないかを確かめます。
+  - `bundle` の「移行先で確かめること・書き込むこと」を、移行先の担当者と確かめておきます。
+  - 試しで組み立てたものは、移行先に流しません。gitlab-config は、移行先にすでにあるプロジェクトを取り込み直さないためです。
 
 ## 3. 移行先での準備
 
-**GitLab（gitlab-config）**
-
-- [ ] 書き出した定義を `definitions/` に、プロジェクトのファイルを `imports/` に置く
-- [ ] `env/<環境名>/settings.yml` を確かめる
-  - `gitlab_runner_available`: Runner があるか
-  - `gitlab_notice_contact`: ユーザーへの案内に書く問い合わせ先
-  - `gitlab_deploy_token_groups`: AAP がリポジトリを読むグループ
-- [ ] 移行先の GitLab の管理者のトークン（スコープ `api`）を用意する
-
-**AAP（aap-config）**
-
-- [ ] 書き出した定義を `objects/` に置く
-- [ ] `env/<環境名>/mapping.yml` に、移行先の値を書く
-  - `scm_urls`: 移行元の GitLab のリポジトリの URL → 移行先の URL
-  - `execution_environment_images`、`instance_groups`: 移行先で変わるもの
-  - `aap_credential_default_owner`: 組織に属さない認証情報の持ち主
-- [ ] `env/<環境名>/vault.yml` に、秘密の値（認証情報のパスワードなど）を入れて暗号化する。GitLab のデプロイトークンは、当日に作ってから入れる
-- [ ] 移行先の AAP のトークン（Write スコープ）を用意する
+- [ ] 移行先の管理サーバーを決め、ansible-core 2.14 以降と curl、git が入っていることを確かめる（手順書の A-2）
+- [ ] 移行先の GitLab の管理者のトークン（スコープ `api`）と、移行先の AAP のトークン（Write）を作る（手順書の A-3）
+- [ ] 移行先の値を決める
+  - GitLab Runner があるか（`gitlab_runner_available`）と、ユーザーへの案内に書く問い合わせ先（`gitlab_notice_contact`）
+  - 実行環境のイメージを、移行先の AAP がどこから取得するか
+  - インスタンスグループの、移行先での名前
+  - 認証情報のパスワードやトークンの、移行先での値（当日に `vault.enc.yml` に入れる）
+- [ ] aap-config を置く、移行先の GitLab のグループを決める（見られる人を AAP の管理者に限る）
+- [ ] 移行先の AAP の既定の実行環境に、`ansible.controller` と `ansible.platform` のコレクションが入っていることを確かめる
 
 ## 4. 移行の当日
 
-- [ ] 利用者に、移行元の GitLab と AAP の変更を止めてもらう
-- [ ] 変更が止まったあとに、移行元で書き出し直す（準備のときに書き出したものより新しくするため。手順は「2. 移行元での準備」と同じ）
-- [ ] gitlab-config の `apply.yml` を流す
-- [ ] 取り込みの結果を確かめる（`04_import_projects.yml` の最後の「結果」に、プロジェクトごとの取り込み方が出る）
+[移行の手順書](migration-runbook.md)の B から E に沿って進めます。区切りごとに、次のことを確かめます。
+
+- [ ] 利用者に、移行元の GitLab と AAP の変更を止めてもらう（B-1）
+- [ ] 移行元で書き出し、組み立てた `bundle.tar.gz` を、移行先の管理サーバーに運ぶ（B-2〜B-7、C-1）
+- [ ] gitlab-config を流し、`PLAY RECAP` が `failed=0` になる（C-3）
+- [ ] 取り込みの結果を確かめる（C-4）
   - 「git bundle でコードだけを移した」プロジェクトは、Merge Request や Issue が移っていません。理由を確かめ、関係者に伝えます。
-- [ ] GitLab 全体の「インポート元」の設定が、元に戻っていることを確かめる
-- [ ] `output/deploy_tokens_<環境名>.yml` のデプロイトークンを、aap-config に入れる
-  - ユーザー名は `mapping.yml` の `credential_inputs`、トークンは `vault.yml` の Source Control の認証情報の `password` に入れます。
-- [ ] aap-config の `apply.yml` を流す
-- [ ] 移行先の AAP で、プロジェクトの同期が成功し、主なジョブテンプレートを実行できることを確かめる
+  - GitLab 全体の「インポート元」の設定が、元に戻っていることを確かめます。
+- [ ] プロジェクト用デプロイトークンのユーザー名とトークンを、aap-config の `mapping.yml` と `vault.enc.yml` に入れ、移行先の GitLab に push する（C-5、D-1〜D-4）
+- [ ] 移行先の AAP に、aap-config を流すための設定を作り、ジョブが成功する（E-1〜E-6）
+- [ ] 移行先の AAP で、プロジェクトの同期が成功し、主なジョブテンプレートを実行できることを確かめる（E-7）
 
 ## 5. 移行のあと
 
@@ -84,7 +75,8 @@ AAP と GitLab を、移行元から移行先へ移すときの作業を、時�
   - `output/notices_<環境名>_<日時>/`（ユーザーごとの案内）
   - `output/deploy_tokens_<環境名>.yml`（デプロイトークン。Vault に入れたあと）
   - `imports/` のファイル
-- [ ] 移行元と移行先の両方から、運んできた書き出しを消す
+- [ ] 移行元の作業サーバー（`export/`、`gitlab/`、`bundle/`、`bundle.tar.gz`）、移行先の管理サーバー（展開した `gitlab-config/`、`aap-config/`、`bundle.tar.gz`、ログ）、媒体から、書き出しと組み立てたものを消す（手順書の F）
+- [ ] 移行先の GitLab の管理者のトークンを失効させる（手順書の F）
 - [ ] 必要なら、移行元のユーザーの公開メールアドレスを元に戻す（空にする。当日の書き出しが終わっていれば戻してよい）
 - [ ] 利用者に、移行先の GitLab と AAP の URL を知らせる。git の remote の URL を移行先に変える必要があることも伝える
 

@@ -1,0 +1,37 @@
+---
+# 組織の設定（既定の実行環境、Galaxy 認証情報、インスタンスグループ）
+# 単独でも実行できる:
+#   ansible-playbook playbooks/06_organization_settings.yml -e aap_env=<環境名> --ask-vault-pass
+# 指定した名前のリソースだけを流す:
+#   -e '{"aap_only": ["名前1", "名前2"]}'
+- name: "組織の設定（既定の実行環境、Galaxy 認証情報、インスタンスグループ）"
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ aap_env }}/connection.yml
+    - ../env/{{ aap_env }}/mapping.yml
+    - ../objects/06_organization_settings.yml
+    # 秘密の値。最初に見つかったファイルを読む（AAP のジョブでは、暗号化してコミットした vault.enc.yml を読む）
+    - - ../env/{{ aap_env }}/vault.yml
+      - ../env/{{ aap_env }}/vault.enc.yml
+      - ../env/no_vault.yml
+  module_defaults:
+    group/ansible.controller.controller:
+      controller_host: "{{ aap_hostname }}"
+      controller_oauthtoken: "{{ aap_token }}"
+      validate_certs: "{{ aap_validate_certs }}"
+    group/ansible.platform.gateway:
+      aap_hostname: "{{ aap_hostname }}"
+      aap_token: "{{ aap_token }}"
+      aap_validate_certs: "{{ aap_validate_certs }}"
+  tasks:
+  - name: "組織の設定"
+    ansible.controller.organization:
+      name: "{{ item.name | default(omit) }}"
+      default_environment: "{{ item.default_environment | default(omit) }}"
+      galaxy_credentials: "{{ item.galaxy_credentials | default(omit) }}"
+      instance_groups: "{{ (item.instance_groups | map('extract', dict(item.instance_groups | zip(item.instance_groups)) | combine(aap_mapping.instance_groups)) | list) if item.instance_groups is defined else omit }}"
+      max_hosts: "{{ item.max_hosts | default(omit) }}"
+    loop: "{{ aap_organization_settings if not (aap_only | default([])) else (aap_organization_settings | selectattr('name', 'in', aap_only) | list) }}"
+    loop_control:
+      label: "{{ item.name }}"

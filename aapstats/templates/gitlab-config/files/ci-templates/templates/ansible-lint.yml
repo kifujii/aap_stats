@@ -1,0 +1,32 @@
+# 共通の lint のジョブ（R20）
+# 各プロジェクトの .gitlab-ci.yml から include で読み込む。
+# lint の規則（.yamllint、.ansible-lint）は、ジョブの実行時にこのリポジトリから取る。
+# 規則を変えるときは、このリポジトリの .yamllint と .ansible-lint を直す（全プロジェクトに反映される）。
+variables:
+  # 閉域の環境で使える、yamllint と ansible-lint の入ったイメージに置き換える
+  LINT_IMAGE: registry.example.com/lint:latest
+  CI_TEMPLATES_PROJECT: platform/ci-templates
+  CI_TEMPLATES_REF: main
+
+stages:
+  - lint
+
+.lint-base:
+  stage: lint
+  image: $LINT_IMAGE
+  rules:
+    # devel と main への Merge Request を作ったときだけ動かす
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "devel" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'
+  before_script:
+    # このリポジトリを読むには、プロジェクトのグループが CI/CD ジョブトークンの許可リストに入っている必要がある
+    - git clone --depth 1 --branch "$CI_TEMPLATES_REF" "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:${CI_SERVER_PORT}/${CI_TEMPLATES_PROJECT}.git" /tmp/ci-templates
+
+yamllint:
+  extends: .lint-base
+  script:
+    - yamllint -c /tmp/ci-templates/.yamllint .
+
+ansible-lint:
+  extends: .lint-base
+  script:
+    - ansible-lint -c /tmp/ci-templates/.ansible-lint

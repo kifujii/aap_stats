@@ -1,0 +1,62 @@
+---
+# プロジェクト単位のメンバーを割り当てる（R18-3）
+#   ansible-playbook playbooks/06_project_members.yml -e gitlab_env=<環境名>
+- name: プロジェクト単位のメンバーを割り当てる
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_projects.yml
+    - ../definitions/gitlab_new_projects.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    gl_members: >-
+      {%- set out = [] -%}{%- for p in (gitlab_projects + gitlab_new_projects) -%}{%- for m in p.members | default([]) -%}
+      {%- set _ = out.append(m | combine({'project': p.path})) -%}{%- endfor -%}{%- endfor -%}{{ out }}
+    gl_all_projects: "{{ gitlab_projects + gitlab_new_projects }}"
+    gl_prune_projects: "{{ gl_all_projects if not (gitlab_only | default([])) else (gl_all_projects | selectattr('path', 'in', gitlab_only) | list) }}"
+  tasks:
+    - name: メンバー
+      ansible.builtin.include_tasks: ../tasks/member.yml
+      vars:
+        mem_scope: projects
+        mem_path: "{{ mem.project }}"
+      loop: "{{ gl_members if not (gitlab_only | default([])) else (gl_members | selectattr('project', 'in', gitlab_only) | list) }}"
+      loop_control:
+        loop_var: mem
+        label: "{{ mem.project }} / {{ mem.username }}"
+
+    # インポートすると、移行元でグループから引き継いでいた権限と、取り込んだユーザー（root など）が、
+    # プロジェクトの直接のメンバーとして付く。グループで権限を管理できるよう、定義にない直接のメンバーを外す
+    # 外さないときは -e gitlab_prune_project_members=false
+    - name: 今の直接のメンバーを調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ item.path | replace('/', '%2F') }}/members?per_page=100"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [200, 404]
+      loop: "{{ gl_prune_projects }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: gl_direct
+      when: gitlab_prune_project_members | default(true) | bool
+
+    - name: 定義にない直接のメンバーを外す
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ item.0.item.path | replace('/', '%2F') }}/members/{{ item.1.id }}"
+        method: DELETE
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [204]
+      loop: >-
+        {%- set out = [] -%}{%- for r in gl_direct.results | default([]) if r.status | default(0) == 200 -%}
+        {%- set want = r.item.members | default([]) | map(attribute='username') | list -%}
+        {%- for m in r.json if m.username not in want and not (m.username is match('^(project|group)_\d+_bot')) -%}
+        {%- set _ = out.append([r, m]) -%}{%- endfor -%}{%- endfor -%}{{ out }}
+      loop_control:
+        label: "{{ item.0.item.path }} / {{ item.1.username }}"
+      when: gitlab_prune_project_members | default(true) | bool
+      changed_when: true

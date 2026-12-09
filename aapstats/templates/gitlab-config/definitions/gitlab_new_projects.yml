@@ -1,0 +1,16 @@
+---
+# 移行したあとに新しく作るプロジェクト。ここに書いて 05_projects.yml を流すと、
+# 常設ブランチ（main / devel）、ブランチの保護、Merge Request の設定、.gitlab-ci.yml が最初からそろう
+#
+# 書き方の例:
+# gitlab_new_projects:
+#   - path: "automation/new-automation"
+#     name: "new-automation"
+#     namespace: "automation"
+#     visibility: "private"
+#     description: "移行したあとに新しく作るプロジェクトの例"
+#     members:
+#       - username: "yamada"
+#         access_level: 30
+#     hooks: []
+gitlab_new_projects: []

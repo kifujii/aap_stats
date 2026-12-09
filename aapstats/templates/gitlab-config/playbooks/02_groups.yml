@@ -1,0 +1,21 @@
+---
+# グループを作る（親から子の順）
+#   ansible-playbook playbooks/02_groups.yml -e gitlab_env=<環境名>
+- name: グループを作る
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_groups.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+  tasks:
+    - name: グループ
+      ansible.builtin.include_tasks: ../tasks/group.yml
+      loop: "{{ gitlab_groups if not (gitlab_only | default([])) else (gitlab_groups | selectattr('path', 'in', gitlab_only) | list) }}"
+      loop_control:
+        loop_var: grp
+        label: "{{ grp.path }}"

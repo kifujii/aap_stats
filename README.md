@@ -13,6 +13,7 @@ AAP と GitLab のデータは変更しません。AAP には読み取り（GET�
 - ジョブの実行回数、成功率、実行時間を、テンプレートごとや月ごとに集計したいとき
 - 移すと決めたリソースを、移行先の AAP で作り直すための定義に書き出したいとき
 - AAP が使う GitLab も一緒に移すため、ユーザー、グループ、プロジェクトを書き出したいとき
+- 書き出したものを、移行先でそのまま流せる形（gitlab-config と aap-config）に組み立てたいとき
 
 **機能の一覧**
 
@@ -28,6 +29,7 @@ AAP と GitLab のデータは変更しません。AAP には読み取り（GET�
 | 判断に漏れや矛盾がないかを確かめる | [plan](#plan) | 移行するリソースの一覧と、移行する理由。判断の漏れや矛盾があれば、その一覧 | AAP |
 | 移行先で作り直す定義を書き出す | [export](#export) | 移行するリソースの YAML（AAP のモジュールの引数の形）。秘密の値は書き出さず、Vault の変数で参照する | AAP |
 | GitLab を移す準備をする | [gitlab-export](#gitlab-export) | ユーザー、グループ、プロジェクトの定義と、プロジェクトのファイル（エクスポートと git bundle） | GitLab |
+| 移行先に運ぶものを組み立てる | [bundle](#bundle) | 書き出したものを入れた gitlab-config と aap-config のディレクトリと、移行先で確かめること・書き込むことの一覧 | なし |
 
 **移行の流れ**
 
@@ -40,11 +42,23 @@ report          判断シートを出す → 人が判断を書き込む
         ↓
 plan            判断の漏れと矛盾を確かめる（問題がなくなるまで、判断シートを直してくり返す）
         ↓
-export          移行するリソースを YAML に書き出す ──────→ aap-config（playbook）が移行先の AAP に作る
-gitlab-export   GitLab の定義とプロジェクトを書き出す ──→ gitlab-config（playbook）が移行先の GitLab に作る
+export          移行するリソースを YAML に書き出す
+gitlab-export   GitLab の定義とプロジェクトを書き出す
+        ↓
+bundle          gitlab-config と aap-config を組み立てる ──→ 媒体で運ぶ
+                                                             ↓
+                                                  gitlab-config（移行先の管理サーバーの ansible-core）が GitLab に作る
+                                                  aap-config（移行先の GitLab に置き、AAP のジョブとして流す）が AAP に作る
 ```
 
-移行先で定義を適用する playbook（aap-config、gitlab-config）は、このツールとは別のリポジトリです。playbook は、`ansible.controller` と `ansible.platform` のコレクションが入った EE で実行します。移行の前に関係者と調整することや、当日の作業の順番は、**[移行のチェックリスト](docs/migration-checklist.md)** にまとめています。移行の作業を始める前に、まずこちらを確かめてください。
+移行先で定義を適用する playbook（gitlab-config、aap-config）の雛形は、このツールの `aapstats/templates/` にあります。`bundle` が、書き出したものを雛形に入れて組み立てます。
+
+移行の資料は次の 2 つです。移行の作業を始める前に、まずこちらを確かめてください。
+
+| 資料 | 内容 |
+|---|---|
+| **[移行のチェックリスト](docs/migration-checklist.md)** | 移行の前に関係者と調整することと、時期ごとの作業の一覧 |
+| **[移行の手順書](docs/migration-runbook.md)** | 移行の当日に、どのサーバーで、どのコマンドを実行し、何を確かめるか |
 
 要件は [requirements.md](requirements.md) にまとめています。
 
@@ -58,6 +72,7 @@ gitlab-export   GitLab の定義とプロジェクトを書き出す ──→ g
 | git | `gitlab-export` で git bundle を作る場合だけ必要 |
 | AAP | AAP 2.5 以降（Gateway 経由の API）。AAP 2.4 以前の API の構成にも対応し、どちらかを自動で判別する。動作は AAP 2.5 で確かめている |
 | AAP のトークン | Read スコープのトークン。このツール専用のユーザーを作り、システム監査者（System Auditor）の権限を付けることを勧める（「[3. AAP でトークンを作る](#3-aap-でトークンを作る)」） |
+| 移行先の作業 | gitlab-config は、移行先の管理サーバーの ansible-core 2.14 以降と curl、git で流す。aap-config は、移行先の GitLab に置き、移行先の AAP のジョブとして流す（[移行の手順書](docs/migration-runbook.md)） |
 | GitLab のトークン | `gitlab-export` を使う場合だけ必要。GitLab の管理者のトークン（スコープ `api`、`read_repository`）。ユーザーのメールアドレスを読むことと、プロジェクトのエクスポートに、管理者の権限が要るため |
 | root 権限 | なくても使える。`/opt` や `/etc` に置けない場合は、自分のホームに置く（「[root 権限がない場合はホームに置く](#root-権限がない場合はホームに置く)」） |
 
@@ -65,7 +80,7 @@ gitlab-export   GitLab の定義とプロジェクトを書き出す ──→ g
 
 **はじめに**
 
-- [このツールでできること](#このツールでできること) / [前提条件](#前提条件) / [移行のチェックリスト](docs/migration-checklist.md)
+- [このツールでできること](#このツールでできること) / [前提条件](#前提条件) / [移行のチェックリスト](docs/migration-checklist.md) / [移行の手順書](docs/migration-runbook.md)
 
 **導入（管理者が 1 回だけ行う）**
 
@@ -86,6 +101,7 @@ gitlab-export   GitLab の定義とプロジェクトを書き出す ──→ g
 - 現状を調べる: [info](#info) / [list](#list)（[絞り込み](#絞り込み)） / [deps](#deps) / [sync](#sync) / [stats](#stats)（[ワークフローを集計する](#ワークフローを集計する)）
 - 移行を判断する: [report](#report) / [plan](#plan)
 - 書き出す: [export](#export) / [gitlab-export](#gitlab-export)
+- 組み立てる: [bundle](#bundle)
 
 **任意の設定**（中身は折りたたんでいます）
 
@@ -1410,7 +1426,7 @@ aap_job_templates:
 |---|---|
 | `04_credentials.yml` などの定義のファイル | 秘密の項目には、値の代わりに Vault の変数を参照する式が入る（例: `"{{ vault_credentials['linux-ssh']['password'] }}"`）。秘密でない項目（ユーザー名、URL など）は、移行元の値がそのまま入る |
 | `vault_template.yml` | 入れる必要のある秘密の値の一覧。値はすべて空 |
-| 移行先の `vault.yml`（人が作る） | `vault_template.yml` を元に、秘密の値を入れたもの。`ansible-vault` で暗号化して保存する |
+| 移行先の `vault.enc.yml`（人が作る） | `vault_template.yml` を元に、秘密の値を入れて `ansible-vault` で暗号化したもの |
 
 **例**: 認証情報 `linux-ssh`（Machine）、`api-cred`（カスタムの認証情報タイプ）と、Authentication Method `corp-ldap`（LDAP）を移行する場合
 
@@ -1445,16 +1461,18 @@ vault_authenticators:
     BIND_PASSWORD: ""
 ```
 
-移行先で、値を入れた `vault.yml` を作り、暗号化します。
+移行先で、aap-config の `env/target/` に、秘密の値を入れて暗号化した `vault.enc.yml` を作ります（[bundle](#bundle) で組み立てると、`vault_template.yml` は `env/target/` に入っています）。暗号化していないファイルを残さないよう、ひな形を先に暗号化してから、暗号化したまま編集します。
 
 ```
-cp vault_template.yml env/target/vault.yml
-vi env/target/vault.yml                       # 空の "" に、移行先で使うパスワードやトークンを書く
-ansible-vault encrypt env/target/vault.yml    # Vault のパスワードを決めて、暗号化する
+cd aap-config/env/target
+cp vault_template.yml vault.enc.yml
+ansible-vault encrypt vault.enc.yml               # Vault のパスワードを決めて、暗号化する
+ansible-vault edit vault.enc.yml                  # エディターで開き、空の "" に、移行先で使うパスワードやトークンを書く
+ansible-vault view vault.enc.yml | grep -n '""'   # 何も出なければ、入れ忘れはない
 ```
 
 ```yaml
-# vault.yml（暗号化する前の中身の例）
+# vault.enc.yml を ansible-vault edit で開いたときの中身の例
 vault_credentials:
   linux-ssh:
     password: "S3cret-Passw0rd"
@@ -1467,18 +1485,18 @@ vault_credentials:
       -----END OPENSSH PRIVATE KEY-----
 ```
 
-適用するときに、暗号化した `vault.yml` を読み込ませると、定義のファイルの式が Vault の値に置き換わって AAP に登録されます。
+aap-config の playbook は、`env/target/vault.enc.yml` を自分で読みます。適用するときに Vault のパスワードを渡すと、定義のファイルの式が Vault の値に置き換わって AAP に登録されます。移行先の AAP のジョブとして流すときは、「Vault」の認証情報でパスワードを渡します（[移行の手順書](docs/migration-runbook.md)の E-2）。コマンドラインで流すときは、`--ask-vault-pass` を付けます。
 
 ```
-ansible-playbook playbooks/04_credentials.yml -e aap_env=target -e @env/target/vault.yml --ask-vault-pass
+ansible-playbook playbooks/apply.yml -e aap_env=target --ask-vault-pass
 ```
 
 - 秘密として扱う項目は次のとおりです。
   - 認証情報: 認証情報タイプで秘密と定義された入力項目と、API が `$encrypted$` と返した入力項目
   - Authentication Method: 名前に PASSWORD、SECRET、TOKEN、KEY、PRIVATE を含む設定と、値が `$encrypted$` の設定
 - 値は、移行元と同じである必要はありません。移行先で使う値を入れます（たとえば、GitLab を移す場合の Source Control の認証情報には、移行先の GitLab のデプロイトークンを入れます）。
-- 値を入れ忘れて空のままにすると、その認証情報は移行先で使えません。暗号化する前に、`vault.yml` に `""` が残っていないかを確かめてください（`grep -n '""' env/target/vault.yml`）。
-- 暗号化していない `vault.yml` は、Git にコミットしないでください（aap-config は `.gitignore` で除いています）。
+- 値を入れ忘れて空のままにすると、aap-config はリソースを作る前に止まり、空の項目の名前（例: 「linux-ssh の password」）を示します。`ansible-vault edit` で値を入れ、push してから、もう一度流してください（[移行の手順書](docs/migration-runbook.md)の D-6）。
+- 暗号化していない秘密の値のファイルは、Git にコミットしないでください（aap-config は `vault.yml` という名前のファイルを `.gitignore` で除いています）。コミットするのは、暗号化した `vault.enc.yml` だけです。
 - サーベイのパスワードの質問の既定値は、Vault の対象にしていません。export の「確かめてほしいこと」に出るので、移行先の AAP の画面で入れ直してください。
 
 **Jinja2 の式を含む値**
@@ -1522,7 +1540,7 @@ ansible-playbook playbooks/04_credentials.yml -e aap_env=target -e @env/target/v
 
 ### gitlab-export
 
-移行元の GitLab から、移行先で作り直すための定義と、プロジェクトのファイルを書き出します。AAP には接続しません。書き出したものは、移行先側の `gitlab-config` が取り込みます。移行の前に済ませておく調整や準備は、[移行のチェックリスト](docs/migration-checklist.md)にまとめています。
+移行元の GitLab から、移行先で作り直すための定義と、プロジェクトのファイルを書き出します。AAP には接続しません。書き出したものは、[bundle](#bundle) で gitlab-config に入れ、移行先で取り込みます。移行の前に済ませておく調整や準備は、[移行のチェックリスト](docs/migration-checklist.md)にまとめています。
 
 ```
 # AAP のプロジェクトが使うリポジトリと、指定したリポジトリを書き出す
@@ -1600,6 +1618,89 @@ $ python3 -m aapstats --profile source gitlab-export --aap-export export/ --proj
 - git bundle を作るには、`git` コマンドが必要です。git に渡すトークンは、コマンドの引数に載せず、環境変数で渡します。
 - Webhook のシークレットトークンは、GitLab の API が返さないため書き出しません。移行先で設定し直してください。
 - GitLab のエクスポートの回数の制限に当たったときは、待ってから再試行します。
+
+</details>
+
+### bundle
+
+`export` と `gitlab-export` の書き出しを、gitlab-config と aap-config の雛形に入れて、移行先にそのまま運べるディレクトリを組み立てます。移行元の作業サーバーで実行します。AAP にも GitLab にも接続せず、設定ファイル（プロファイル）も使いません。
+
+```
+python3 -m aapstats bundle --export export/ --gitlab gitlab/ --output-dir bundle/ \
+    --target-gitlab-url https://gitlab-target.example.com --target-aap-url https://aap-target.example.com
+```
+
+組み立てたあとの作業（移行先での値の書き込み、流し方）は、[移行の手順書](docs/migration-runbook.md)に沿って進めます。
+
+**組み立てるもの**
+
+| ディレクトリ | 入るもの | 移行先での使い方 |
+|---|---|---|
+| `gitlab-config/` | 雛形の playbook、`gitlab-export` の定義（`definitions/`）、プロジェクトのファイル（`imports/`）、移行先の接続先と標準の設定（`env/<環境名>/`） | 移行先の管理サーバーで、ansible-core で流す |
+| `aap-config/` | 雛形の playbook、`export` の定義（`objects/`）、移行先の接続先、置き換えの表の下書き（`mapping.yml`）、秘密の値のひな形（`vault_template.yml`） | 値を入れて移行先の GitLab に置き、移行先の AAP のジョブとして流す |
+| `manifest.yml` | 組み立ての記録と、移行先で確かめること・書き込むことの一覧（`todo`） | 手順書に沿って片付ける |
+
+**下書きに自動で入れるもの**
+
+- `aap-config/env/<環境名>/mapping.yml` の `scm_urls`: AAP のプロジェクトが読むリポジトリの URL を、移行元の GitLab から `--target-gitlab-url` の GitLab に置き換えます（https と ssh の URL に対応）。移行元の GitLab 以外のリポジトリは置き換えず、`#` を付けた行で示します。
+- `mapping.yml` の `credential_inputs`: 移行先の GitLab を読むプロジェクトの Source Control の認証情報を挙げ、`username` を空にします。どのグループのデプロイトークンを使うかを、コメントと「確かめること」に示します。gitlab-config が作るデプロイトークンのユーザー名を、移行先で書き込みます。
+- `gitlab-config/env/<環境名>/settings.yml` の `gitlab_deploy_token_groups`: AAP が読むリポジトリのあるグループ（トップレベル）です。gitlab-config が、このグループにデプロイトークンを作ります。
+- 実行環境のイメージとインスタンスグループは、移行元の値のまま入れます。移行先で使えるかを確かめてください。
+
+秘密の値は入れません。秘密の値を入れた `vault.enc.yml` は、移行先で作ります（[export](#export) の「秘密の値」を参照）。空の値が残っていると、aap-config はリソースを作る前に止まり、空の項目の名前を示します。
+
+<details>
+<summary>結果の例</summary>
+
+```
+$ python3 -m aapstats bundle --export export/ --gitlab gitlab/ --output-dir bundle/ --target-gitlab-url https://gitlab-target.example.com --target-aap-url https://aap-target.example.com
+情報: 組み立てました: bundle/（記録と、確かめることの一覧は manifest.yml）
+■ 組み立てたもの（bundle/）
+  gitlab-config: 定義 3 ファイル、プロジェクトのファイル 6 件、デプロイトークンを作るグループ: automation
+  aap-config: 定義 17 ファイル、置き換える URL 1 件
+
+■ 移行先で確かめること・書き込むこと（5 件。手順は docs/migration-runbook.md）
+  1. gitlab-config/env/target/settings.yml: gitlab_runner_available（Runner があるか）と gitlab_notice_contact（ユーザーへの案内に書く問い合わせ先）を確かめる
+  2. aap-config/env/target/mapping.yml: 実行環境のイメージ（2 件）を、移行先の AAP が取得できるかを確かめ、場所が変わるなら右側を書き換える
+  3. aap-config/env/target/mapping.yml と vault.enc.yml: 認証情報 gitlab-src に、グループ automation のデプロイトークン（gitlab-config の output/deploy_tokens_target.yml）を入れる。username は mapping.yml の credential_inputs に、token は vault の vault_credentials の gitlab-src の password に入れる（GitLab の移行のあと）
+  4. aap-config/env/target/mapping.yml: 組織に属さない認証情報の持ち主（aap_credential_default_owner、下書きは user: admin）を確かめる
+  5. aap-config/env/target/vault_template.yml を vault.enc.yml にコピーして暗号化し、ansible-vault edit で秘密の値を入れる（移行先で行う）
+```
+
+`aap-config/env/target/mapping.yml`（下書き）:
+
+```yaml
+aap_mapping:
+  # AAP のプロジェクトが読むリポジトリの URL
+  scm_urls:
+    "https://gitlab-source.example.com/automation/aap-playbooks.git": "https://gitlab-target.example.com/automation/aap-playbooks.git"
+  # 実行環境のイメージ。移行先で取得できる場所に変わるなら、右側を書き換える
+  execution_environment_images:
+    "registry.redhat.io/ansible-automation-platform-25/ee-minimal-rhel8:latest": "registry.redhat.io/ansible-automation-platform-25/ee-minimal-rhel8:latest"
+    "registry.redhat.io/ansible-automation-platform-25/ee-supported-rhel8:latest": "registry.redhat.io/ansible-automation-platform-25/ee-supported-rhel8:latest"
+  # インスタンスグループ。移行先の名前が違うなら、右側を書き換える
+  instance_groups: {}
+  # 環境によって変わる、秘密でない入力値（認証情報の名前ごと）。秘密の値は vault.enc.yml に入れる
+  credential_inputs:
+    "gitlab-src":
+      # gitlab-config の output/deploy_tokens_<環境名>.yml の、グループ automation の username を書く（デプロイトークンのユーザー名）
+      username: ""
+```
+
+</details>
+
+<details>
+<summary>オプションの説明</summary>
+
+| オプション | 内容 |
+|---|---|
+| `--export DIR` | `export` の書き出し先。省くと aap-config を作らない |
+| `--gitlab DIR` | `gitlab-export` の書き出し先。省くと gitlab-config を作らない（`--export` と `--gitlab` の少なくとも一方が必要） |
+| `--output-dir DIR` | 組み立てる先。空か、まだないディレクトリ |
+| `--env NAME` | 移行先の環境名（既定: `target`）。`env/<環境名>/` に設定を置く |
+| `--target-gitlab-url URL` | 移行先の GitLab の URL。省くと、接続先と置き換え先に仮の値を入れ、「確かめること」に出す |
+| `--target-aap-url URL` | 移行先の AAP の URL。省いたときは同上 |
+| `--force` | 出力先が空でなくても作り直す |
 
 </details>
 

@@ -1,0 +1,43 @@
+---
+# 1 つのブランチの保護をそろえる（R19）
+#   gl_pid: プロジェクトの ID / br: ブランチ名 / gitlab_protection: {push_access_level, merge_access_level}
+- name: "今の保護を調べる: {{ br }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/protected_branches/{{ br | urlencode }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  register: gl_prot
+
+- name: 保護の設定が標準と違うか
+  ansible.builtin.set_fact:
+    gl_prot_differs: >-
+      {{ gl_prot.status == 200 and (
+           (gl_prot.json.push_access_levels | map(attribute='access_level') | min | int) != (gitlab_protection.push_access_level | int)
+           or (gl_prot.json.merge_access_levels | map(attribute='access_level') | min | int) != (gitlab_protection.merge_access_level | int)
+           or (gl_prot.json.allow_force_push | default(false)) ) }}
+
+- name: "標準と違う保護を外す: {{ br }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/protected_branches/{{ br | urlencode }}"
+    method: DELETE
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [204]
+  when: gl_prot_differs
+
+- name: "保護する（直接の push: {{ gitlab_protection.push_access_level }}、マージ: {{ gitlab_protection.merge_access_level }}）: {{ br }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/protected_branches"
+    method: POST
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    body_format: json
+    body:
+      name: "{{ br }}"
+      push_access_level: "{{ gitlab_protection.push_access_level }}"
+      merge_access_level: "{{ gitlab_protection.merge_access_level }}"
+      allow_force_push: false
+    status_code: [201]
+  when: gl_prot.status == 404 or gl_prot_differs
+  changed_when: true

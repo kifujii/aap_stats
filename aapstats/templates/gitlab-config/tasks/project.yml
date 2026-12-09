@@ -1,0 +1,112 @@
+---
+# 1 つのプロジェクトに標準の設定を当てる（R16-4、R17、R19、R20）
+#   proj: プロジェクトの定義 / proj_new: 新しく作るプロジェクトか（なければ作る）
+- name: "プロジェクトを調べる: {{ proj.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ proj.path | replace('/', '%2F') }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  register: gl_proj
+
+- name: "移行したはずのプロジェクトがない: {{ proj.path }}"
+  ansible.builtin.fail:
+    msg: "{{ proj.path }} が移行先にありません。04_import_projects.yml で取り込んでから流してください"
+  when: gl_proj.status == 404 and not proj_new
+
+- name: 新しいプロジェクトを作る
+  when: gl_proj.status == 404 and proj_new
+  block:
+    - name: "グループを調べる: {{ proj.namespace }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/namespaces/{{ proj.namespace | replace('/', '%2F') }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      register: gl_ns
+
+    - name: "作る: {{ proj.path }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          name: "{{ proj.name }}"
+          path: "{{ proj.path.split('/')[-1] }}"
+          namespace_id: "{{ gl_ns.json.id }}"
+          visibility: "{{ proj.visibility | default('private') }}"
+          description: "{{ proj.description | default('') }}"
+          initialize_with_readme: true
+          default_branch: "{{ gitlab_default_branch }}"
+        status_code: [201]
+      changed_when: true
+
+    - name: "作ったプロジェクトを調べ直す: {{ proj.path }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ proj.path | replace('/', '%2F') }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      register: gl_proj_created
+
+# 作らなかったときも register の結果はスキップとして上書きされるため、別の名前で受けて選ぶ
+- name: プロジェクトの情報
+  ansible.builtin.set_fact:
+    gl_pinfo: "{{ gl_proj_created.json if gl_proj.status == 404 else gl_proj.json }}"
+
+- name: プロジェクトの ID
+  ansible.builtin.set_fact:
+    gl_pid: "{{ gl_pinfo.id }}"
+
+- name: "常設ブランチがあるか調べる: {{ proj.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/branches/{{ br | urlencode }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  loop: "{{ gitlab_standard_branches }}"
+  loop_control:
+    loop_var: br
+  register: gl_branches
+
+- name: "常設ブランチを作る（{{ gitlab_default_branch }} から）: {{ proj.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/branches?branch={{ item.br | urlencode }}&ref={{ gitlab_default_branch | urlencode }}"
+    method: POST
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [201]
+  loop: "{{ gl_branches.results | selectattr('status', 'equalto', 404) | list }}"
+  loop_control:
+    label: "{{ item.br }}"
+  changed_when: true
+
+- name: "既定のブランチと Merge Request の設定をそろえる: {{ proj.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}"
+    method: PUT
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    body_format: json
+    body:
+      default_branch: "{{ gitlab_default_branch }}"
+      only_allow_merge_if_pipeline_succeeds: "{{ gitlab_runner_available | bool }}"
+      remove_source_branch_after_merge: true
+  register: gl_put
+  changed_when: >-
+    gl_pinfo.default_branch != gitlab_default_branch
+    or (gl_pinfo.only_allow_merge_if_pipeline_succeeds | bool) != (gitlab_runner_available | bool)
+    or not (gl_pinfo.remove_source_branch_after_merge | default(false) | bool)
+
+- name: ".gitlab-ci.yml をそろえる: {{ proj.path }}"
+  ansible.builtin.include_tasks: ci_file.yml
+  loop: "{{ gitlab_standard_branches }}"
+  loop_control:
+    loop_var: br
+  when: proj.path != gitlab_ci_templates_project and (proj.ci | default(true))
+
+- name: "ブランチの保護をそろえる: {{ proj.path }}"
+  ansible.builtin.include_tasks: protect.yml
+  loop: "{{ gitlab_standard_branches }}"
+  loop_control:
+    loop_var: br

@@ -1,0 +1,25 @@
+{{ u.user.name }} さん
+
+GitLab の移行に伴い、移行先の GitLab にあなたのアカウントを作りました。
+次の仮のパスワードでログインし、最初にパスワードを変更してください。
+
+■ ログインの情報
+  GitLab の URL  : {{ gitlab_url }}
+  ユーザー名     : {{ u.user.username }}
+  仮のパスワード : {{ u.password }}
+
+この仮のパスワードは、移行先の GitLab の Web 画面へのログインと、HTTPS での git の操作（clone、push など）に使います。
+移行元の GitLab のパスワードは引き継いでいません。
+
+■ パスワードを変更する手順
+  1. 次の URL を開き、ユーザー名と仮のパスワードでログインします。
+     {{ gitlab_url }}/-/user_settings/password/edit
+  2. 「Current password」に仮のパスワードを、「New password」と「Password confirmation」に新しいパスワードを入れ、
+     「Save password」を押します。
+  3. ログイン画面に戻るので、新しいパスワードでログインし直します。
+
+■ 注意
+  - 仮のパスワードは、ほかの人に見せないでください。パスワードを変更したら、この案内は破棄してください。
+  - git の操作のためにパスワードを保存している場合（資格情報マネージャーなど）は、新しいパスワードに更新してください。
+
+問い合わせ先: {{ gitlab_notice_contact }}

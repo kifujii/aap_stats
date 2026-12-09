@@ -1,0 +1,121 @@
+---
+# 1 つのプロジェクトを取り込む（R16-1）
+#   エクスポートのファイルでインポートし、失敗したら git bundle からコードだけを push する
+#   proj: プロジェクトの定義（gitlab_projects の 1 件）
+- name: "移行先にあるか調べる: {{ proj.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ proj.path | replace('/', '%2F') }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  register: gl_exists
+
+- name: "すでにあるため取り込まない: {{ proj.path }}"
+  ansible.builtin.set_fact:
+    gl_import_results: "{{ gl_import_results | default([]) + [{'path': proj.path, 'result': 'すでにあるため取り込まない'}] }}"
+  when: gl_exists.status == 200
+
+- name: 取り込みの準備
+  when: gl_exists.status == 404
+  block:
+    - name: "エクスポートのファイルがあるか調べる: {{ proj.path }}"
+      ansible.builtin.stat:
+        path: "{{ gl_import_dir }}/{{ proj.export_file | default('none') | basename }}"
+      register: gl_export_file
+
+    - name: インポートの結果を初期化する
+      ansible.builtin.set_fact:
+        gl_import_ok: false
+        gl_import_error: エクスポートのファイルがない、または git bundle を指定
+        gl_attempt: 1
+
+    - name: "インポートする: {{ proj.path }}"
+      ansible.builtin.include_tasks: import_attempt.yml
+      when: gl_export_file.stat.exists and not (gitlab_force_bundle | default(false))
+
+- name: git bundle でコードだけを移す
+  when: gl_exists.status == 404 and not gl_import_ok
+  block:
+    - name: "git bundle があるか調べる: {{ proj.path }}"
+      ansible.builtin.stat:
+        path: "{{ gl_import_dir }}/{{ proj.bundle_file | default('none') | basename }}"
+      register: gl_bundle
+
+    - name: "git bundle もないため取り込めない: {{ proj.path }}"
+      ansible.builtin.fail:
+        msg: "{{ proj.path }} を取り込めません。インポート: {{ gl_import_error }}。git bundle もありません"
+      when: not gl_bundle.stat.exists
+
+    - name: "インポートに失敗したプロジェクトを調べる: {{ proj.path }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ proj.path | replace('/', '%2F') }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [200, 404]
+      register: gl_failed_project
+
+    - name: "インポートに失敗したプロジェクトを消す（空のプロジェクトとして作り直すため）: {{ proj.path }}"
+      ansible.builtin.include_tasks: delete_project.yml
+      vars:
+        gl_del_id: "{{ gl_failed_project.json.id }}"
+      when: gl_failed_project.status == 200
+
+    - name: "グループを調べる: {{ proj.namespace }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/namespaces/{{ proj.namespace | replace('/', '%2F') }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      register: gl_ns
+
+    - name: "空のプロジェクトを作る: {{ proj.path }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          name: "{{ proj.name }}"
+          path: "{{ proj.path.split('/')[-1] }}"
+          namespace_id: "{{ gl_ns.json.id }}"
+          visibility: "{{ proj.visibility | default('private') }}"
+          description: "{{ proj.description | default('') }}"
+          initialize_with_readme: false
+        status_code: [201]
+      register: gl_new
+
+    - name: "git bundle の中身を push する: {{ proj.path }}"
+      ansible.builtin.shell: |
+        set -eu
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        printf '#!/bin/sh\ncase "$1" in Username*) echo oauth2 ;; *) printf "%%s" "$GL_PUSH_TOKEN" ;; esac\n' > "$work/askpass"
+        chmod 700 "$work/askpass"
+        git clone --quiet --mirror "$BUNDLE" "$work/repo.git"
+        GIT_ASKPASS="$work/askpass" GIT_TERMINAL_PROMPT=0 git -C "$work/repo.git" push --quiet --mirror "$TARGET"
+      environment:
+        BUNDLE: "{{ gl_bundle.stat.path }}"
+        TARGET: "{{ gl_new.json.http_url_to_repo }}"
+        GL_PUSH_TOKEN: "{{ gitlab_token }}"
+        GIT_SSL_NO_VERIFY: "{{ '' if gitlab_validate_certs else '1' }}"
+      no_log: "{{ gitlab_no_log | default(true) }}"
+      changed_when: true
+
+    - name: "既定のブランチを合わせる: {{ proj.path }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_new.json.id }}"
+        method: PUT
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          default_branch: "{{ proj.default_branch | default(gitlab_default_branch) }}"
+
+    - name: "結果を記録する: {{ proj.path }}"
+      ansible.builtin.set_fact:
+        gl_import_results: "{{ gl_import_results | default([]) + [{'path': proj.path, 'result': 'git bundle でコードだけを移した（インポート: ' ~ gl_import_error ~ '）'}] }}"
+
+- name: "結果を記録する（インポート）: {{ proj.path }}"
+  ansible.builtin.set_fact:
+    gl_import_results: "{{ gl_import_results | default([]) + [{'path': proj.path, 'result': 'インポートした（Merge Request、Issue などを含む）'}] }}"
+  when: gl_exists.status == 404 and gl_import_ok

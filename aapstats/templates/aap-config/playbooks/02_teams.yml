@@ -1,0 +1,35 @@
+---
+# チームを作る
+# 単独でも実行できる:
+#   ansible-playbook playbooks/02_teams.yml -e aap_env=<環境名> --ask-vault-pass
+# 指定した名前のリソースだけを流す:
+#   -e '{"aap_only": ["名前1", "名前2"]}'
+- name: "チームを作る"
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ aap_env }}/connection.yml
+    - ../env/{{ aap_env }}/mapping.yml
+    - ../objects/02_teams.yml
+    # 秘密の値。最初に見つかったファイルを読む（AAP のジョブでは、暗号化してコミットした vault.enc.yml を読む）
+    - - ../env/{{ aap_env }}/vault.yml
+      - ../env/{{ aap_env }}/vault.enc.yml
+      - ../env/no_vault.yml
+  module_defaults:
+    group/ansible.controller.controller:
+      controller_host: "{{ aap_hostname }}"
+      controller_oauthtoken: "{{ aap_token }}"
+      validate_certs: "{{ aap_validate_certs }}"
+    group/ansible.platform.gateway:
+      aap_hostname: "{{ aap_hostname }}"
+      aap_token: "{{ aap_token }}"
+      aap_validate_certs: "{{ aap_validate_certs }}"
+  tasks:
+  - name: "チーム"
+    ansible.platform.team:
+      name: "{{ item.name | default(omit) }}"
+      organization: "{{ item.organization | default(omit) }}"
+      description: "{{ item.description | default(omit) }}"
+    loop: "{{ aap_teams if not (aap_only | default([])) else (aap_teams | selectattr('name', 'in', aap_only) | list) }}"
+    loop_control:
+      label: "{{ item.organization }} / {{ item.name }}"

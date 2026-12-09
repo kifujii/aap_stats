@@ -1,0 +1,86 @@
+---
+# 移行元のプロジェクトを取り込む（R16-1）
+#   ansible-playbook playbooks/04_import_projects.yml -e gitlab_env=<環境名>
+#
+# - imports/ に、aapstats gitlab-export が書き出した projects/ の中身（*.tar.gz と *.bundle）を置いてから流す
+# - エクスポートのファイルでインポートし（Merge Request、Issue なども移る）、失敗したら git bundle からコードだけを移す
+# - git bundle だけで移す: -e gitlab_force_bundle=true
+# - すでに移行先にあるプロジェクトは取り込まない
+# - Merge Request などの作成者をメールアドレスでユーザーに結び付けるため、01_users.yml を先に流す
+- name: 移行元のプロジェクトを取り込む
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_projects.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    gl_import_dir: "{{ playbook_dir }}/../imports"
+    gl_targets: "{{ gitlab_projects if not (gitlab_only | default([])) else (gitlab_projects | selectattr('path', 'in', gitlab_only) | list) }}"
+  tasks:
+    - name: 移行先にまだないプロジェクトを調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ item.path | replace('/', '%2F') }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [200, 404]
+      loop: "{{ gl_targets }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: gl_pre
+
+    # GitLab のエクスポートのファイルを取り込むには、GitLab 全体の設定の「インポート元」で
+    # gitlab_project（GitLab のエクスポート）が有効になっている必要がある。無効なら一時的に有効にする
+    - name: GitLab 全体のインポート元の設定を調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/application/settings"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      register: gl_app
+
+    - name: インポート元に GitLab のエクスポートを一時的に加える
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/application/settings"
+        method: PUT
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          import_sources: "{{ gl_app.json.import_sources + ['gitlab_project'] }}"
+      when:
+        - gl_pre.results | selectattr('status', 'equalto', 404) | list | length > 0
+        - "'gitlab_project' not in gl_app.json.import_sources"
+        - not (gitlab_force_bundle | default(false))
+      register: gl_enabled
+      changed_when: true
+
+    # 有効にした直後は設定が行き渡っておらず、インポートが「インポート元が無効」で失敗することがある。
+    # その場合は tasks/import_attempt.yml が、消してやり直す
+    - name: 取り込む（失敗しても、インポート元の設定は必ず元に戻す）
+      block:
+        - name: プロジェクト
+          ansible.builtin.include_tasks: ../tasks/import_project.yml
+          loop: "{{ gl_targets }}"
+          loop_control:
+            loop_var: proj
+            label: "{{ proj.path }}"
+
+      always:
+        - name: インポート元の設定を元に戻す（残すときは -e gitlab_restore_import_sources=false）
+          ansible.builtin.uri:
+            url: "{{ gl_api }}/application/settings"
+            method: PUT
+            headers: "{{ gl_headers }}"
+            validate_certs: "{{ gitlab_validate_certs }}"
+            body_format: json
+            body:
+              import_sources: "{{ gl_app.json.import_sources }}"
+          when: gl_enabled is changed and (gitlab_restore_import_sources | default(true) | bool)
+          changed_when: true
+
+    - name: 結果
+      ansible.builtin.debug:
+        msg: "{{ gl_import_results | default([]) }}"

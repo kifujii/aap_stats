@@ -5,14 +5,16 @@ import logging
 import sys
 
 from . import __version__
-from .config import API_VERSIONS, load_settings
+from .config import API_VERSIONS, Settings, load_settings
 from .errors import EXIT_OK, EXIT_USAGE, AapStatsError
 from .output import FORMATS, Renderer
 
 log = logging.getLogger("aapstats")
 
 # AAP に接続しないコマンド
-OFFLINE_COMMANDS = {"stats", "gitlab-export"}
+OFFLINE_COMMANDS = {"stats", "gitlab-export", "bundle"}
+# 設定ファイル（プロファイル）を使わないコマンド
+NO_CONFIG_COMMANDS = {"bundle"}
 
 EPILOG = """\
 接続先と認証情報は、設定ファイル（~/.config/aapstats/config.ini）のプロファイルか、
@@ -207,6 +209,21 @@ def build_parser():
     gitlab_export_cmd.add_arguments(p_gl)
     _add_common(p_gl, suppress=True)
     p_gl.set_defaults(handler="gitlab-export")
+
+    from .commands import bundle as bundle_cmd
+
+    p_bundle = sub.add_parser(
+        "bundle",
+        help="export と gitlab-export の書き出しから、移行先に運ぶ gitlab-config と aap-config を組み立てる",
+        description="移行元で、aapstats export と aapstats gitlab-export の書き出しを雛形に入れて、移行先にそのまま運べる "
+        "gitlab-config と aap-config のディレクトリを作ります。秘密の値は入れません。AAP にも GitLab にも接続しません。",
+        epilog="例:\n  aapstats bundle --export export/ --gitlab gitlab/ --output-dir bundle/ \\\n"
+        "      --target-gitlab-url https://gitlab.new.example.com --target-aap-url https://aap.new.example.com",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    bundle_cmd.add_arguments(p_bundle)
+    _add_common(p_bundle, suppress=True)
+    p_bundle.set_defaults(handler="bundle")
     return parser
 
 
@@ -231,6 +248,10 @@ def _handler(name):
         from .commands import gitlab_export
 
         return gitlab_export.run
+    if name == "bundle":
+        from .commands import bundle
+
+        return bundle.run
     if name == "export":
         from .commands import export
 
@@ -270,7 +291,10 @@ def main(argv=None):
     out = None
     try:
         offline = args.handler in OFFLINE_COMMANDS
-        settings = load_settings(args, require_auth=not offline)
+        if args.handler in NO_CONFIG_COMMANDS:
+            settings = Settings(host=None, timezone=args.tz or "Asia/Tokyo")
+        else:
+            settings = load_settings(args, require_auth=not offline)
         if offline:
             # AAP に接続しないコマンド。設定はタイムゾーンと保存先の決定にだけ使う
             client = None

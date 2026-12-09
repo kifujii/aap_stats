@@ -1,0 +1,59 @@
+---
+# 1 つのブランチの .gitlab-ci.yml を、共通のリポジトリを読み込む形にそろえる（R20-2、R20-3）
+#   gl_pid: プロジェクトの ID / br: ブランチ名
+#   保護されたブランチには直接 push できないため、書き込むときだけ保護を外す（このあと protect.yml で保護し直す）
+- name: "今の .gitlab-ci.yml を読む: {{ br }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/files/.gitlab-ci.yml/raw?ref={{ br | urlencode }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gl_ci
+
+- name: "古い lint の設定のファイルがあるか調べる: {{ br }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/files/{{ item | urlencode | replace('/', '%2F') }}?ref={{ br | urlencode }}"
+    method: HEAD
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  loop: "{{ gitlab_ci_old_files }}"
+  register: gl_old
+
+- name: 書き込む内容を決める
+  ansible.builtin.set_fact:
+    gl_ci_wanted: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../files/project-gitlab-ci.yml.j2') }}"
+    gl_old_present: "{{ gl_old.results | selectattr('status', 'equalto', 200) | map(attribute='item') | list }}"
+
+- name: 書き込みが必要か
+  ansible.builtin.set_fact:
+    gl_ci_actions: >-
+      {{ ([{'action': ('update' if gl_ci.status == 200 else 'create'), 'file_path': '.gitlab-ci.yml', 'content': gl_ci_wanted}]
+          if (gl_ci.content | default('')) != gl_ci_wanted else [])
+         + (gl_old_present | map('community.general.dict_kv', 'file_path') | map('combine', {'action': 'delete'}) | list) }}
+
+- name: 書き込む
+  when: gl_ci_actions | length > 0
+  block:
+    - name: "書き込むために保護を外す: {{ br }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/protected_branches/{{ br | urlencode }}"
+        method: DELETE
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [204, 404]
+
+    - name: "コミットする: {{ br }}（{{ gl_ci_actions | map(attribute='action') | zip(gl_ci_actions | map(attribute='file_path')) | map('join', ' ') | join('、') }}）"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/commits"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          branch: "{{ br }}"
+          commit_message: "lint と CI を共通のリポジトリから読み込む形にする（gitlab-config）"
+          actions: "{{ gl_ci_actions }}"
+        status_code: [201]
+      changed_when: true

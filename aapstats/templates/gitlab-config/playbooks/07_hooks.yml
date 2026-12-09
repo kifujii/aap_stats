@@ -1,0 +1,47 @@
+---
+# Webhook を作る（R21-4）
+#   ansible-playbook playbooks/07_hooks.yml -e gitlab_env=<環境名> [-e @env/<環境名>/vault.enc.yml --ask-vault-pass]
+#
+# - 定義の hooks に書いた URL の Webhook がなければ作る。すでにあれば変えない
+# - シークレットトークンは、Vault の gitlab_hook_tokens（URL → トークン）に書く
+- name: Webhook を作る
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_projects.yml
+    - ../definitions/gitlab_new_projects.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    gl_hooks: >-
+      {% set out = [] %}{% for p in (gitlab_projects + gitlab_new_projects) %}{% for h in p.hooks | default([]) %}
+      {% set _ = out.append(h | combine({'project': p.path})) %}{% endfor %}{% endfor %}{{ out }}
+  tasks:
+    - name: 今の Webhook を調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ item | replace('/', '%2F') }}/hooks"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      loop: "{{ gl_hooks | map(attribute='project') | unique | list }}"
+      register: gl_current
+
+    - name: Webhook を作る
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ item.project | replace('/', '%2F') }}/hooks"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body: >-
+          {{ item | dict2items | rejectattr('key', 'equalto', 'project') | items2dict
+             | combine({'token': (gitlab_hook_tokens | default({}))[item.url]} if item.url in (gitlab_hook_tokens | default({})) else {}) }}
+        status_code: [201]
+      loop: >-
+        {{ gl_hooks | rejectattr('url', 'in', gl_current.results | map(attribute='json') | flatten | map(attribute='url') | list) | list }}
+      loop_control:
+        label: "{{ item.project }} → {{ item.url }}"
+      no_log: "{{ gitlab_no_log | default(false) }}"
+      changed_when: true

@@ -1,0 +1,33 @@
+---
+# この環境の標準の設定（R17、R19、R20）
+
+# Runner があるか。ない環境で「パイプラインが成功しないとマージできない」を有効にすると、
+# どの Merge Request もマージできなくなるため、Runner がある環境だけ true にする（R19-3）
+gitlab_runner_available: false
+
+# 常設ブランチと保護（R19）。0: 誰も不可、30: Developer 以上、40: Maintainer 以上
+gitlab_default_branch: main
+gitlab_standard_branches: [main, devel]
+gitlab_protection:
+  push_access_level: 0
+  merge_access_level: 30
+
+# lint と CI の共通のリポジトリ（R20）
+gitlab_ci_templates_project: platform/ci-templates
+gitlab_ci_templates_ref: main
+gitlab_ci_template_file: /templates/ansible-lint.yml
+# 移行したプロジェクトから消す、古い lint の設定のファイル（R20-3）
+gitlab_ci_old_files: [.yamllint, .ansible-lint]
+
+# 仮のパスワードの一覧を保存するディレクトリ（リポジトリの .gitignore で除外している）
+gitlab_output_dir: output
+
+# AAP がリポジトリを読むためのグループのデプロイトークン（R22）
+gitlab_deploy_token_name: aap-read
+gitlab_deploy_token_groups: []
+
+# インポートで付いた、定義にないプロジェクトの直接のメンバー（グループから引き継いでいた権限など）を外す（06）
+gitlab_prune_project_members: true
+
+# ユーザーごとの案内（01）に書く問い合わせ先
+gitlab_notice_contact: "GitLab の管理者（連絡先をここに書く）"

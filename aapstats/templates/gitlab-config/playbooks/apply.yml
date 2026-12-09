@@ -1,0 +1,23 @@
+---
+# 移行の手順を、順に流す
+#   ansible-playbook playbooks/apply.yml -e gitlab_env=<環境名>
+#
+# ユーザーを先に作ってからプロジェクトを取り込む（Merge Request などの作成者を、メールアドレスで結び付けるため）
+- name: 01 ユーザー
+  ansible.builtin.import_playbook: 01_users.yml
+- name: 02 グループ
+  ansible.builtin.import_playbook: 02_groups.yml
+- name: 03 グループ単位のメンバー
+  ansible.builtin.import_playbook: 03_group_members.yml
+- name: 04 プロジェクトの取り込み
+  ansible.builtin.import_playbook: 04_import_projects.yml
+- name: 08 lint と CI の共通のリポジトリ
+  ansible.builtin.import_playbook: 08_ci_templates.yml
+- name: 05 プロジェクトの標準の設定
+  ansible.builtin.import_playbook: 05_projects.yml
+- name: 06 プロジェクト単位のメンバー
+  ansible.builtin.import_playbook: 06_project_members.yml
+- name: 07 Webhook
+  ansible.builtin.import_playbook: 07_hooks.yml
+- name: 09 AAP 用のデプロイトークン
+  ansible.builtin.import_playbook: 09_deploy_tokens.yml

@@ -1,0 +1,55 @@
+---
+# ワークフローを作る（ノードとつながりを含む）
+# 単独でも実行できる:
+#   ansible-playbook playbooks/13_workflow_job_templates.yml -e aap_env=<環境名> --ask-vault-pass
+# 指定した名前のリソースだけを流す:
+#   -e '{"aap_only": ["名前1", "名前2"]}'
+- name: "ワークフローを作る（ノードとつながりを含む）"
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ aap_env }}/connection.yml
+    - ../env/{{ aap_env }}/mapping.yml
+    - ../objects/13_workflow_job_templates.yml
+    # 秘密の値。最初に見つかったファイルを読む（AAP のジョブでは、暗号化してコミットした vault.enc.yml を読む）
+    - - ../env/{{ aap_env }}/vault.yml
+      - ../env/{{ aap_env }}/vault.enc.yml
+      - ../env/no_vault.yml
+  module_defaults:
+    group/ansible.controller.controller:
+      controller_host: "{{ aap_hostname }}"
+      controller_oauthtoken: "{{ aap_token }}"
+      validate_certs: "{{ aap_validate_certs }}"
+    group/ansible.platform.gateway:
+      aap_hostname: "{{ aap_hostname }}"
+      aap_token: "{{ aap_token }}"
+      aap_validate_certs: "{{ aap_validate_certs }}"
+  tasks:
+  - name: "ワークフロー"
+    ansible.controller.workflow_job_template:
+      extra_vars: "{{ (((item.extra_vars | from_yaml) or {}) if item.extra_vars is string else item.extra_vars) if item.extra_vars is defined else omit }}"
+      name: "{{ item.name | default(omit) }}"
+      organization: "{{ item.organization | default(omit) }}"
+      description: "{{ item.description | default(omit) }}"
+      inventory: "{{ item.inventory | default(omit) }}"
+      limit: "{{ item.limit | default(omit) }}"
+      scm_branch: "{{ item.scm_branch | default(omit) }}"
+      job_tags: "{{ item.job_tags | default(omit) }}"
+      skip_tags: "{{ item.skip_tags | default(omit) }}"
+      allow_simultaneous: "{{ item.allow_simultaneous | default(omit) }}"
+      survey_enabled: "{{ item.survey_enabled | default(omit) }}"
+      webhook_service: "{{ item.webhook_service | default(omit) }}"
+      webhook_credential: "{{ item.webhook_credential | default(omit) }}"
+      survey_spec: "{{ item.survey_spec | default(omit) }}"
+      workflow_nodes: "{{ item.workflow_nodes | default(omit) }}"
+      destroy_current_nodes: "{{ item.destroy_current_nodes | default(omit) }}"
+      ask_inventory_on_launch: "{{ item.ask_inventory_on_launch | default(omit) }}"
+      ask_labels_on_launch: "{{ item.ask_labels_on_launch | default(omit) }}"
+      ask_limit_on_launch: "{{ item.ask_limit_on_launch | default(omit) }}"
+      ask_scm_branch_on_launch: "{{ item.ask_scm_branch_on_launch | default(omit) }}"
+      ask_skip_tags_on_launch: "{{ item.ask_skip_tags_on_launch | default(omit) }}"
+      ask_tags_on_launch: "{{ item.ask_tags_on_launch | default(omit) }}"
+      ask_variables_on_launch: "{{ item.ask_variables_on_launch | default(omit) }}"
+    loop: "{{ aap_workflow_job_templates if not (aap_only | default([])) else (aap_workflow_job_templates | selectattr('name', 'in', aap_only) | list) }}"
+    loop_control:
+      label: "{{ item.name }}"
