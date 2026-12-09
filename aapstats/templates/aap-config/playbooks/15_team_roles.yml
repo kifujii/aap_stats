@@ -1,0 +1,49 @@
+---
+# チームのロールを割り当てる
+# 単独でも実行できる:
+#   ansible-playbook playbooks/15_team_roles.yml -e aap_env=<環境名> --ask-vault-pass
+# 指定した名前のリソースだけを流す:
+#   -e '{"aap_only": ["名前1", "名前2"]}'
+- name: "チームのロールを割り当てる"
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ aap_env }}/connection.yml
+    - ../env/{{ aap_env }}/mapping.yml
+    - ../objects/15_team_roles.yml
+    # 秘密の値。最初に見つかったファイルを読む（AAP のジョブでは、暗号化してコミットした vault.enc.yml を読む）
+    - - ../env/{{ aap_env }}/vault.yml
+      - ../env/{{ aap_env }}/vault.enc.yml
+      - ../env/no_vault.yml
+  module_defaults:
+    group/ansible.controller.controller:
+      controller_host: "{{ aap_hostname }}"
+      controller_oauthtoken: "{{ aap_token }}"
+      validate_certs: "{{ aap_validate_certs }}"
+    group/ansible.platform.gateway:
+      aap_hostname: "{{ aap_hostname }}"
+      aap_token: "{{ aap_token }}"
+      aap_validate_certs: "{{ aap_validate_certs }}"
+  tasks:
+    - name: "チームのロール（対象の ID を名前から引いてから割り当てる）"
+      ansible.controller.role_team_assignment:
+        role_definition: "{{ item.role_definition }}"
+        team: "{{ item.team }}"
+        object_id: >-
+          {{ lookup('ansible.controller.controller_api', aap_role_endpoints[item.object_type],
+                    query_params=({'name': item.object_name} | combine({'organization__name': item.object_organization} if (item.object_organization and item.object_type != 'organization') else {})),
+                    host=aap_hostname, oauth_token=aap_token, verify_ssl=aap_validate_certs,
+                    return_ids=true, expect_one=true) | int }}
+      loop: "{{ aap_team_roles if not (aap_only | default([])) else (aap_team_roles | selectattr('team', 'in', aap_only) | list) }}"
+      loop_control:
+        label: "{{ item.team }} → {{ item.role_definition }}: {{ item.object_name }}"
+  vars:
+    # 対象の種類 → API のエンドポイント
+    aap_role_endpoints:
+      job_template: job_templates
+      workflow_job_template: workflow_job_templates
+      project: projects
+      inventory: inventories
+      credential: credentials
+      execution_environment: execution_environments
+      organization: organizations

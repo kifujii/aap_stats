@@ -1,0 +1,6 @@
+# 暗号化していない秘密の値を誤ってコミットしない。
+# 暗号化したもの（ansible-vault encrypt 済み）は vault.enc.yml という名前でコミットする
+env/*/vault.yml
+*.vault-pass
+.vault-pass*
+*.retry

@@ -1,0 +1,32 @@
+---
+# 1 つのグループを作る（grp: グループの定義）
+- name: "グループがあるか調べる: {{ grp.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/groups/{{ grp.path | replace('/', '%2F') }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  register: gl_group
+
+- name: "親のグループを調べる: {{ grp.parent | default('（なし）') }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/groups/{{ grp.parent | replace('/', '%2F') }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+  register: gl_parent
+  when: gl_group.status == 404 and grp.parent is defined
+
+- name: "グループを作る: {{ grp.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/groups"
+    method: POST
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    body_format: json
+    body: >-
+      {{ {'name': grp.name, 'path': grp.path.split('/')[-1], 'visibility': grp.visibility | default('private'),
+          'description': grp.description | default('')}
+         | combine({'parent_id': gl_parent.json.id} if grp.parent is defined else {}) }}
+    status_code: [201]
+  when: gl_group.status == 404
+  changed_when: true

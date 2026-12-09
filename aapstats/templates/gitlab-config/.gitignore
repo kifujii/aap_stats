@@ -1,0 +1,11 @@
+# 移行元から持ち込んだプロジェクトのファイル（大きく、お客様のデータを含む）
+imports/*
+!imports/.gitkeep
+# 仮のパスワードやデプロイトークンの一覧（秘密の値）
+output/*
+!output/.gitkeep
+# 暗号化していない秘密の値
+env/*/vault.yml
+*.retry
+# ansible の作業用ディレクトリ
+.ansible/

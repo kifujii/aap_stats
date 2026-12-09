@@ -1,0 +1,45 @@
+---
+# files/ci-templates/ のファイルを、1 つのブランチに置く（内容が違うものだけ）
+#   gl_pid: プロジェクトの ID / br: ブランチ名 / gl_template_files: ファイルの一覧（path と src）
+- name: "今の内容を読む: {{ br }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/files/{{ item.path | urlencode | replace('/', '%2F') }}/raw?ref={{ br | urlencode }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  loop: "{{ gl_template_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: gl_cur
+
+- name: 書き込みが必要なファイル
+  ansible.builtin.set_fact:
+    gl_tree_actions: >-
+      {%- set out = [] -%}{%- for r in gl_cur.results -%}{%- set want = lookup('ansible.builtin.file', r.item.src, rstrip=false) -%}
+      {%- if (r.content | default('')) != want -%}{%- set _ = out.append({'action': ('update' if r.status == 200 else 'create'), 'file_path': r.item.path, 'content': want}) -%}{%- endif -%}{%- endfor -%}{{ out }}
+
+- name: 書き込む
+  when: gl_tree_actions | length > 0
+  block:
+    - name: "書き込むために保護を外す: {{ br }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/protected_branches/{{ br | urlencode }}"
+        method: DELETE
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [204, 404]
+
+    - name: "コミットする: {{ br }}（{{ gl_tree_actions | map(attribute='file_path') | join('、') }}）"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/commits"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          branch: "{{ br }}"
+          commit_message: "共通の lint のジョブの定義を更新する（gitlab-config）"
+          actions: "{{ gl_tree_actions }}"
+        status_code: [201]
+      changed_when: true

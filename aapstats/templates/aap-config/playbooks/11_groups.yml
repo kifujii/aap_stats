@@ -1,0 +1,46 @@
+---
+# グループを作る（先にグループを作り、そのあとで子のグループを結び付ける）
+# 単独でも実行できる:
+#   ansible-playbook playbooks/11_groups.yml -e aap_env=<環境名> --ask-vault-pass
+# 指定した名前のリソースだけを流す:
+#   -e '{"aap_only": ["名前1", "名前2"]}'
+- name: "グループを作る（先にグループを作り、そのあとで子のグループを結び付ける）"
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ aap_env }}/connection.yml
+    - ../env/{{ aap_env }}/mapping.yml
+    - ../objects/11_groups.yml
+    # 秘密の値。最初に見つかったファイルを読む（AAP のジョブでは、暗号化してコミットした vault.enc.yml を読む）
+    - - ../env/{{ aap_env }}/vault.yml
+      - ../env/{{ aap_env }}/vault.enc.yml
+      - ../env/no_vault.yml
+  module_defaults:
+    group/ansible.controller.controller:
+      controller_host: "{{ aap_hostname }}"
+      controller_oauthtoken: "{{ aap_token }}"
+      validate_certs: "{{ aap_validate_certs }}"
+    group/ansible.platform.gateway:
+      aap_hostname: "{{ aap_hostname }}"
+      aap_token: "{{ aap_token }}"
+      aap_validate_certs: "{{ aap_validate_certs }}"
+  tasks:
+  - name: "グループ"
+    ansible.controller.group:
+      name: "{{ item.name | default(omit) }}"
+      inventory: "{{ item.inventory | default(omit) }}"
+      description: "{{ item.description | default(omit) }}"
+      variables: "{{ (((item.variables | from_yaml) or {}) if item.variables is string else item.variables) if item.variables is defined else omit }}"
+      hosts: "{{ item.hosts | default(omit) }}"
+    loop: "{{ aap_groups if not (aap_only | default([])) else (aap_groups | selectattr('name', 'in', aap_only) | list) }}"
+    loop_control:
+      label: "{{ item.inventory }} / {{ item.name }}"
+
+  - name: "グループの子"
+    ansible.controller.group:
+      name: "{{ item.name | default(omit) }}"
+      inventory: "{{ item.inventory | default(omit) }}"
+      children: "{{ item.children | default(omit) }}"
+    loop: "{{ aap_groups | selectattr('children', 'defined') | list if not (aap_only | default([])) else (aap_groups | selectattr('children', 'defined') | list | selectattr('name', 'in', aap_only) | list) }}"
+    loop_control:
+      label: "{{ item.inventory }} / {{ item.name }}"

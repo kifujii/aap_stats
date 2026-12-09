@@ -1,0 +1,49 @@
+---
+# 1 人のメンバーを、グループかプロジェクトに割り当てる
+#   mem_scope: groups か projects / mem_path: グループかプロジェクトのパス / mem: {username, access_level}
+- name: "ユーザーを調べる: {{ mem.username }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/users?username={{ mem.username | urlencode }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+  register: gl_user
+
+- name: "ユーザーがいないときは知らせる: {{ mem.username }}"
+  ansible.builtin.debug:
+    msg: "ユーザー {{ mem.username }} が移行先にいないため、{{ mem_path }} に割り当てません（01_users.yml を先に流してください）"
+  when: gl_user.json | length == 0
+
+- name: "今の割り当てを調べる: {{ mem_path }} / {{ mem.username }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/{{ mem_scope }}/{{ mem_path | replace('/', '%2F') }}/members/{{ gl_user.json[0].id }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  register: gl_member
+  when: gl_user.json | length > 0
+
+- name: "割り当てる: {{ mem_path }} / {{ mem.username }}（{{ mem.role | default(mem.access_level) }}）"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/{{ mem_scope }}/{{ mem_path | replace('/', '%2F') }}/members"
+    method: POST
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    body_format: json
+    body:
+      user_id: "{{ gl_user.json[0].id }}"
+      access_level: "{{ mem.access_level }}"
+    status_code: [201]
+  when: gl_user.json | length > 0 and gl_member.status == 404
+  changed_when: true
+
+- name: "権限を合わせる: {{ mem_path }} / {{ mem.username }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/{{ mem_scope }}/{{ mem_path | replace('/', '%2F') }}/members/{{ gl_user.json[0].id }}"
+    method: PUT
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    body_format: json
+    body:
+      access_level: "{{ mem.access_level }}"
+  when: gl_user.json | length > 0 and gl_member.status == 200 and (gl_member.json.access_level | int) != (mem.access_level | int)
+  changed_when: true

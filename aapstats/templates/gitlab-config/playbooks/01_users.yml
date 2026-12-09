@@ -1,0 +1,131 @@
+---
+# ユーザーを作る（R18-1）
+#   ansible-playbook playbooks/01_users.yml -e gitlab_env=<環境名>
+#
+# - すでにあるユーザー（ユーザー名で照合）は変えない。パスワードも変えない
+# - 新しく作るユーザーには、ランダムな仮のパスワードを設定する
+# - どのユーザーにどのパスワードを設定したかを、output/ に CSV で保存する（権限 600、リポジトリの外）
+# - ユーザーに個別に渡す案内（URL、ユーザー名、仮のパスワード、変更の手順）を、1 人 1 ファイルで output/ に作る
+#   文面は files/user-notice.txt.j2、問い合わせ先は settings.yml の gitlab_notice_contact で変える
+# - 移行元で止められていた（blocked）ユーザーは、作ったあとで止める
+# - 指定したユーザーだけ流す: -e '{"gitlab_only": ["gl-dev1"]}'
+- name: ユーザーを作る
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_users.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    gl_targets: "{{ gitlab_users if not (gitlab_only | default([])) else (gitlab_users | selectattr('username', 'in', gitlab_only) | list) }}"
+  tasks:
+    - name: すでにあるユーザーを調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/users?username={{ item.username | urlencode }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      loop: "{{ gl_targets }}"
+      loop_control:
+        label: "{{ item.username }}"
+      register: gl_found
+
+    - name: 新しいユーザーに仮のパスワードを作る
+      ansible.builtin.set_fact:
+        gl_new_users: >-
+          {{ (gl_new_users | default([])) + [{'user': item.item,
+              'password': lookup('ansible.builtin.password', '/dev/null', length=16, chars=['ascii_letters', 'digits']) ~ 'Aa1!'}] }}
+      loop: "{{ gl_found.results | selectattr('json', 'equalto', []) | list }}"
+      loop_control:
+        label: "{{ item.item.username }}"
+      no_log: true
+
+    - name: ユーザーを作る
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/users"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          username: "{{ item.user.username }}"
+          name: "{{ item.user.name }}"
+          email: "{{ item.user.email }}"
+          password: "{{ item.password }}"
+          skip_confirmation: true
+          admin: "{{ item.user.is_admin | default(false) }}"
+        status_code: [201]
+      loop: "{{ gl_new_users | default([]) }}"
+      loop_control:
+        label: "{{ item.user.username }}"
+      no_log: true
+      register: gl_created
+
+    - name: 出力するファイルの名前に付ける日時
+      ansible.builtin.set_fact:
+        gl_stamp: "{{ lookup('ansible.builtin.pipe', 'date +%Y%m%d%H%M%S') }}"
+
+    - name: 仮のパスワードの一覧と案内を保存するディレクトリ
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ playbook_dir }}/../{{ gitlab_output_dir }}"
+        - "{{ playbook_dir }}/../{{ gitlab_output_dir }}/notices_{{ gitlab_env }}_{{ gl_stamp }}"
+      when: gl_new_users | default([]) | length > 0
+
+    - name: 仮のパスワードの一覧を保存する（権限 600。配り終えたら消す）
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../{{ gitlab_output_dir }}/initial_passwords_{{ gitlab_env }}_{{ gl_stamp }}.csv"
+        mode: "0600"
+        content: |
+          username,name,email,initial_password
+          {% for u in gl_new_users %}
+          {{ u.user.username }},{{ u.user.name }},{{ u.user.email }},{{ u.password }}
+          {% endfor %}
+      when: gl_new_users | default([]) | length > 0
+      no_log: true
+
+    # 移行元で止められていたユーザーは、ログインできないため案内を作らない
+    - name: ユーザーごとの案内を作る（権限 600。1 人ずつ個別に渡し、渡し終えたら消す）
+      ansible.builtin.template:
+        src: ../files/user-notice.txt.j2
+        dest: "{{ playbook_dir }}/../{{ gitlab_output_dir }}/notices_{{ gitlab_env }}_{{ gl_stamp }}/{{ u.user.username }}.txt"
+        mode: "0600"
+      loop: "{{ gl_new_users | default([]) | rejectattr('user.state', 'equalto', 'blocked') | list }}"
+      loop_control:
+        loop_var: u
+        label: "{{ u.user.username }}"
+      no_log: true
+
+    - name: 止められていたユーザーを調べ直す
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/users?username={{ item.username | urlencode }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      loop: "{{ gl_targets | selectattr('state', 'equalto', 'blocked') | list }}"
+      loop_control:
+        label: "{{ item.username }}"
+      register: gl_blocked
+
+    - name: 移行元で止められていたユーザーを止める
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/users/{{ item.json[0].id }}/block"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [201]
+      loop: "{{ gl_blocked.results | selectattr('json.0.state', 'defined') | rejectattr('json.0.state', 'equalto', 'blocked') | list }}"
+      loop_control:
+        label: "{{ item.item.username }}"
+      changed_when: true
+
+    - name: 結果
+      ansible.builtin.debug:
+        msg: >-
+          新しく作ったユーザー: {{ (gl_new_users | default([])) | map(attribute='user.username') | list }}。
+          仮のパスワードの一覧（CSV）と、ユーザーごとの案内（notices_{{ gitlab_env }}_<日時>/）を {{ gitlab_output_dir }}/ に保存しました。
+          案内は 1 人ずつ個別に渡し、渡し終えたら両方とも消してください

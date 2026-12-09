@@ -1,0 +1,37 @@
+---
+# すべての種類を、番号の順に適用する
+#   ansible-playbook playbooks/apply.yml -e aap_env=<環境名> --ask-vault-pass
+- name: "01_organizations.yml"
+  ansible.builtin.import_playbook: 01_organizations.yml
+- name: "02_teams.yml"
+  ansible.builtin.import_playbook: 02_teams.yml
+- name: "03_credential_types.yml"
+  ansible.builtin.import_playbook: 03_credential_types.yml
+- name: "04_credentials.yml"
+  ansible.builtin.import_playbook: 04_credentials.yml
+- name: "05_execution_environments.yml"
+  ansible.builtin.import_playbook: 05_execution_environments.yml
+- name: "06_organization_settings.yml"
+  ansible.builtin.import_playbook: 06_organization_settings.yml
+- name: "07_projects.yml"
+  ansible.builtin.import_playbook: 07_projects.yml
+- name: "08_inventories.yml"
+  ansible.builtin.import_playbook: 08_inventories.yml
+- name: "09_inventory_sources.yml"
+  ansible.builtin.import_playbook: 09_inventory_sources.yml
+- name: "10_hosts.yml"
+  ansible.builtin.import_playbook: 10_hosts.yml
+- name: "11_groups.yml"
+  ansible.builtin.import_playbook: 11_groups.yml
+- name: "12_job_templates.yml"
+  ansible.builtin.import_playbook: 12_job_templates.yml
+- name: "13_workflow_job_templates.yml"
+  ansible.builtin.import_playbook: 13_workflow_job_templates.yml
+- name: "14_schedules.yml"
+  ansible.builtin.import_playbook: 14_schedules.yml
+- name: "15_team_roles.yml"
+  ansible.builtin.import_playbook: 15_team_roles.yml
+- name: "16_authenticators.yml"
+  ansible.builtin.import_playbook: 16_authenticators.yml
+- name: "17_authenticator_maps.yml"
+  ansible.builtin.import_playbook: 17_authenticator_maps.yml

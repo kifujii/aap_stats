@@ -1,0 +1,110 @@
+---
+# lint と CI の共通のリポジトリを整える（R20-1）
+#   ansible-playbook playbooks/08_ci_templates.yml -e gitlab_env=<環境名>
+#
+# - files/ci-templates/ の中身（共通の lint のジョブの定義）を、共通のリポジトリの常設ブランチに置く
+# - 各プロジェクトの .gitlab-ci.yml が include で読めるよう、トップレベルのグループと Reporter（読み取り）で共有する
+#   （公開範囲を internal にする方法は、グループが private だと使えない）
+# - 各プロジェクトの CI のジョブが共通のリポジトリを取得できるよう、CI/CD ジョブトークンの許可リストにグループを入れる
+- name: lint と CI の共通のリポジトリを整える
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_groups.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    gl_template_dir: "{{ playbook_dir }}/../files/ci-templates"
+  tasks:
+    # ansible-core の標準のモジュールだけで動くよう、find で集める（filetree は community.general にある）
+    - name: 共通のリポジトリに置くファイルを集める
+      ansible.builtin.find:
+        paths: "{{ gl_template_dir }}"
+        recurse: true
+        hidden: true
+        file_type: file
+      register: gl_found
+
+    - name: ファイルの一覧（path はリポジトリの中のパス、src は手元のパス）
+      ansible.builtin.set_fact:
+        gl_template_files: >-
+          {%- set out = [] -%}{%- for f in gl_found.files | sort(attribute='path') -%}
+          {%- set _ = out.append({'path': f.path | relpath(gl_template_dir), 'src': f.path}) -%}{%- endfor -%}{{ out }}
+
+    - name: 共通のリポジトリを調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gitlab_ci_templates_project | replace('/', '%2F') }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      register: gl_tpl
+
+    - name: プロジェクトの ID
+      ansible.builtin.set_fact:
+        gl_pid: "{{ gl_tpl.json.id }}"
+
+    - name: 共通のファイルを置く
+      ansible.builtin.include_tasks: ../tasks/commit_tree.yml
+      loop: "{{ gitlab_standard_branches }}"
+      loop_control:
+        loop_var: br
+
+    - name: 保護をそろえる
+      ansible.builtin.include_tasks: ../tasks/protect.yml
+      loop: "{{ gitlab_standard_branches }}"
+      loop_control:
+        loop_var: br
+
+    - name: 今の CI/CD ジョブトークンの許可リスト（グループ）
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/job_token_scope/groups_allowlist"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      register: gl_allow
+
+    - name: グループの ID を調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/groups/{{ item.path | replace('/', '%2F') }}"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      loop: "{{ gitlab_groups | rejectattr('parent', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: gl_gids
+
+    - name: CI/CD ジョブトークンの許可リストにグループを入れる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/job_token_scope/groups_allowlist"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          target_group_id: "{{ item.json.id }}"
+        status_code: [201]
+      loop: "{{ gl_gids.results | rejectattr('json.id', 'in', gl_allow.json | map(attribute='id') | list) | list }}"
+      loop_control:
+        label: "{{ item.json.full_path }}"
+      changed_when: true
+
+    - name: 各グループと共有する（Reporter。共通のリポジトリ自身のグループは除く）
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/share"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          group_id: "{{ item.json.id }}"
+          group_access: 20
+        status_code: [201]
+      loop: >-
+        {{ gl_gids.results
+           | rejectattr('json.id', 'in', gl_tpl.json.shared_with_groups | map(attribute='group_id') | list)
+           | rejectattr('json.full_path', 'equalto', gitlab_ci_templates_project.split('/')[0])
+           | list }}
+      loop_control:
+        label: "{{ item.json.full_path }}"
+      changed_when: true

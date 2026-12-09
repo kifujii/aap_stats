@@ -1,0 +1,30 @@
+---
+# プロジェクトに標準の設定を当てる（移行したプロジェクトと、新しく作るプロジェクト）
+#   ansible-playbook playbooks/05_projects.yml -e gitlab_env=<環境名>
+#
+# - 常設ブランチ（main / devel）、既定のブランチ、Merge Request の設定、.gitlab-ci.yml、ブランチの保護をそろえる
+# - definitions/gitlab_new_projects.yml に書いたプロジェクトは、なければ作る
+# - 指定したプロジェクトだけ流す: -e '{"gitlab_only": ["automation/new-automation"]}'
+- name: プロジェクトに標準の設定を当てる
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_projects.yml
+    - ../definitions/gitlab_new_projects.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    gl_all: >-
+      {{ (gitlab_projects | map('combine', {'_new': false}) | list) + (gitlab_new_projects | map('combine', {'_new': true}) | list) }}
+  tasks:
+    - name: プロジェクト
+      ansible.builtin.include_tasks: ../tasks/project.yml
+      vars:
+        proj_new: "{{ proj._new }}"
+      loop: "{{ gl_all if not (gitlab_only | default([])) else (gl_all | selectattr('path', 'in', gitlab_only) | list) }}"
+      loop_control:
+        loop_var: proj
+        label: "{{ proj.path }}"

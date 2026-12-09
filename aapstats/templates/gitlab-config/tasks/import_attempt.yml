@@ -1,0 +1,67 @@
+---
+# エクスポートのファイルで 1 回インポートする。「インポート元が無効」で失敗したら、消してやり直す
+#   proj: プロジェクトの定義 / gl_export_file: エクスポートのファイルの stat / gl_attempt: 何回目か
+# インポート元を有効にした直後は、GitLab が古い設定をキャッシュしていて、
+# 受け付けたあとにバックグラウンドの処理（Sidekiq）で「インポート元が無効」として失敗することがある。
+# 検証では、行き渡るまで 2 分以上かかることがあった
+
+# uri モジュールはファイルを base64 にして送るが、GitLab は元に戻さないため、壊れたファイルとして扱われる。
+# そのため curl で送る。トークンはコマンドラインに出さないよう、curl の設定として標準入力から渡す
+- name: "インポートする（{{ gl_attempt }} 回目）: {{ proj.path }}"
+  ansible.builtin.shell: |
+    set -eu
+    printf 'header = "PRIVATE-TOKEN: %s"\n' "$GL_TOKEN" | curl -sS -K - $INSECURE -w '\n%{http_code}' \
+      --form-string "path=$P_PATH" --form-string "name=$P_NAME" --form-string "namespace=$P_NS" \
+      -F "file=@$P_FILE;type=application/gzip" "$URL"
+  environment:
+    GL_TOKEN: "{{ gitlab_token }}"
+    INSECURE: "{{ '' if gitlab_validate_certs else '-k' }}"
+    P_PATH: "{{ proj.path.split('/')[-1] }}"
+    P_NAME: "{{ proj.name }}"
+    P_NS: "{{ proj.namespace }}"
+    P_FILE: "{{ gl_export_file.stat.path }}"
+    URL: "{{ gl_api }}/projects/import"
+  register: gl_import
+  # 受け付けの段階で 403 になることもある
+  until: gl_import.rc == 0 and (gl_import.stdout_lines[-1] | default('0')) == '201'
+  retries: 12
+  delay: 10
+  changed_when: true
+
+- name: "インポートの完了を待つ: {{ proj.path }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ (gl_import.stdout_lines[:-1] | join('\n') | from_json).id }}/import"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+  register: gl_import_status
+  until: gl_import_status.json.import_status in ['finished', 'failed']
+  retries: 120
+  delay: 5
+
+- name: "インポートの結果: {{ proj.path }}"
+  ansible.builtin.set_fact:
+    gl_import_ok: "{{ gl_import_status.json.import_status == 'finished' }}"
+    gl_import_error: "{{ gl_import_status.json.import_error | default('') }}"
+    gl_import_retry: >-
+      {{ gl_import_status.json.import_status == 'failed'
+         and 'import source is disabled' in (gl_import_status.json.import_error | default(''))
+         and (gl_attempt | int) < (gitlab_import_attempts | default(10) | int) }}
+
+- name: 設定が行き渡っていなかったため、消してやり直す
+  when: gl_import_retry
+  block:
+    - name: "失敗したプロジェクトを消す: {{ proj.path }}"
+      ansible.builtin.include_tasks: delete_project.yml
+      vars:
+        gl_del_id: "{{ gl_import_status.json.id }}"
+
+    - name: 設定が行き渡るのを待つ
+      ansible.builtin.pause:
+        seconds: "{{ gitlab_import_retry_wait | default(30) }}"
+
+    - name: 回数を数える
+      ansible.builtin.set_fact:
+        gl_attempt: "{{ (gl_attempt | int) + 1 }}"
+
+    - name: "やり直す: {{ proj.path }}"
+      ansible.builtin.include_tasks: import_attempt.yml

@@ -1,0 +1,66 @@
+---
+# AAP がリポジトリを読むための、グループのデプロイトークンを作る（R22）
+#   ansible-playbook playbooks/09_deploy_tokens.yml -e gitlab_env=<環境名>
+#
+# - 読み取り専用（read_repository）のトークンを、gitlab_deploy_token_groups のグループに作る
+# - トークンの値は作ったときにしか分からないため、output/ に保存する（権限 600）。
+#   aap-config の Vault（Source Control の認証情報）に入れたら、このファイルは消す
+# - 同じ名前のトークンがすでにあれば作らない（値は取り出せないので、必要なら GitLab で取り消してから流し直す）
+- name: グループのデプロイトークンを作る
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+  tasks:
+    - name: 今のデプロイトークンを調べる
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/groups/{{ item | replace('/', '%2F') }}/deploy_tokens"
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+      loop: "{{ gitlab_deploy_token_groups }}"
+      register: gl_tokens
+
+    - name: デプロイトークンを作る
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/groups/{{ item.item | replace('/', '%2F') }}/deploy_tokens"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          name: "{{ gitlab_deploy_token_name }}"
+          scopes: [read_repository]
+        status_code: [201]
+      loop: "{{ gl_tokens.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.json | selectattr('name', 'equalto', gitlab_deploy_token_name) | rejectattr('revoked', 'equalto', true) | list | length == 0
+      register: gl_created
+      no_log: true
+
+    - name: 保存するディレクトリ
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../{{ gitlab_output_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: 作ったデプロイトークンを保存する（権限 600。Vault に入れたら消す）
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../{{ gitlab_output_dir }}/deploy_tokens_{{ gitlab_env }}.yml"
+        mode: "0600"
+        content: |
+          ---
+          # グループのデプロイトークン（読み取り専用）。aap-config の Vault の Source Control の認証情報に入れる
+          gitlab_deploy_tokens:
+          {% for r in gl_created.results if r.json is defined %}
+            {{ r.item.item }}:
+              username: "{{ r.json.username }}"
+              token: "{{ r.json.token }}"
+          {% endfor %}
+      when: gl_created.results | selectattr('json', 'defined') | list | length > 0
+      no_log: true

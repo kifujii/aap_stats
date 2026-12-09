@@ -1,0 +1,24 @@
+---
+# グループ単位のメンバーを割り当てる（R18-2、R18-3）
+#   ansible-playbook playbooks/03_group_members.yml -e gitlab_env=<環境名>
+- name: グループ単位のメンバーを割り当てる
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ gitlab_env }}/connection.yml
+    - ../env/{{ gitlab_env }}/settings.yml
+    - ../definitions/gitlab_groups.yml
+  vars:
+    gl_api: "{{ gitlab_url }}/api/v4"
+    gl_headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+  tasks:
+    - name: メンバー
+      ansible.builtin.include_tasks: ../tasks/member.yml
+      vars:
+        mem_scope: groups
+        mem_path: "{{ mem.group }}"
+      loop: "{{ gitlab_group_members if not (gitlab_only | default([])) else (gitlab_group_members | selectattr('group', 'in', gitlab_only) | list) }}"
+      loop_control:
+        loop_var: mem
+        label: "{{ mem.group }} / {{ mem.username }}"

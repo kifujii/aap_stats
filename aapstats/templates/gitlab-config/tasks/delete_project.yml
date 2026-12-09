@@ -1,0 +1,37 @@
+---
+# プロジェクトをすぐに消す
+#   gl_del_id: プロジェクトの ID
+# GitLab 19 では「削除予定の印を付ける → 印が付いたあとのパスを指定して完全に削除する」の 2 段階が必要
+- name: "削除予定の印を付ける: {{ gl_del_id }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_del_id }}"
+    method: DELETE
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [202]
+
+- name: "削除予定の印が付いたあとのパスを調べる: {{ gl_del_id }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_del_id }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+  register: gl_marked
+
+- name: "完全に削除する: {{ gl_marked.json.path_with_namespace }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_del_id }}?permanently_remove=true&full_path={{ gl_marked.json.path_with_namespace | urlencode | replace('/', '%2F') }}"
+    method: DELETE
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [202]
+
+- name: "削除が終わるのを待つ: {{ gl_del_id }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_del_id }}"
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  register: gl_gone
+  until: gl_gone.status == 404
+  retries: 30
+  delay: 5

@@ -1,0 +1,53 @@
+---
+# Authentication Method を作る（秘密の値は Vault から）
+# 単独でも実行できる:
+#   ansible-playbook playbooks/16_authenticators.yml -e aap_env=<環境名> --ask-vault-pass
+# 指定した名前のリソースだけを流す:
+#   -e '{"aap_only": ["名前1", "名前2"]}'
+- name: "Authentication Method を作る（秘密の値は Vault から）"
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../env/{{ aap_env }}/connection.yml
+    - ../env/{{ aap_env }}/mapping.yml
+    - ../objects/16_authenticators.yml
+    # 秘密の値。最初に見つかったファイルを読む（AAP のジョブでは、暗号化してコミットした vault.enc.yml を読む）
+    - - ../env/{{ aap_env }}/vault.yml
+      - ../env/{{ aap_env }}/vault.enc.yml
+      - ../env/no_vault.yml
+  module_defaults:
+    group/ansible.controller.controller:
+      controller_host: "{{ aap_hostname }}"
+      controller_oauthtoken: "{{ aap_token }}"
+      validate_certs: "{{ aap_validate_certs }}"
+    group/ansible.platform.gateway:
+      aap_hostname: "{{ aap_hostname }}"
+      aap_token: "{{ aap_token }}"
+      aap_validate_certs: "{{ aap_validate_certs }}"
+  tasks:
+  - name: "空の値が残っていないか確かめる（vault.yml と mapping.yml の入れ忘れ）"
+    ansible.builtin.assert:
+      that: aap_empty_values | length == 0
+      fail_msg: "値が空です: {{ aap_empty_values | join('、') }}。秘密の値は env/<環境名>/vault.yml の vault_authenticators に入れてください"
+      success_msg: "空の値はありません"
+      quiet: true
+    vars:
+      aap_empty_values: >-
+        {%- set out = [] -%}{%- for c in aap_authenticators | default([]) -%}
+        {%- for k, v in (c.configuration | default({})).items() -%}{%- if v is string and v == '' -%}{%- set _ = out.append(c.name ~ ' の ' ~ k) -%}{%- endif -%}{%- endfor -%}
+        {%- endfor -%}{{ out }}
+    no_log: false
+
+  - name: "Authentication Method"
+    ansible.platform.authenticator:
+      name: "{{ item.name | default(omit) }}"
+      type: "{{ item.type | default(omit) }}"
+      enabled: "{{ item.enabled | default(omit) }}"
+      order: "{{ item.order | default(omit) }}"
+      create_objects: "{{ item.create_objects | default(omit) }}"
+      remove_users: "{{ item.remove_users | default(omit) }}"
+      configuration: "{{ item.configuration | default(omit) }}"
+    no_log: "{{ aap_no_log | default(true) }}"
+    loop: "{{ aap_authenticators if not (aap_only | default([])) else (aap_authenticators | selectattr('name', 'in', aap_only) | list) }}"
+    loop_control:
+      label: "{{ item.name }}"
