@@ -31,6 +31,16 @@ _DECISION_VALUES = {
     "auto": AUTO,
 }
 
+# plan --annotate が足す列の名前（英語と日本語）。この列があるファイルでは、annotate が足した行を読み飛ばす
+ANNOTATE_CHECK_HEADERS = ("plan_check", "確認の結果")
+# 判断シートの行にはならず、plan が依存で含める種類（annotate が末尾に足す）
+DEPENDENCY_ONLY_KINDS = {
+    "organization": "組織",
+    "inventory_source": "インベントリソース",
+    "schedule": "スケジュール",
+    "approval": "承認ノード",
+}
+
 # 判断シートで使う列（英語のキー）
 REQUIRED = ("id",)
 KEYS = ("resource_type", "resource_label", "id", "name", "decision", "decision_reason", "decided_by", "suggestion_code", "decision_mode")
@@ -119,6 +129,7 @@ def read_sheets(paths, type_labels) -> Sheet:
             sheet.problems.append(Problem(path, 1, "ファイルが空です"))
             continue
         cols = _header_map(headers)
+        annotated = any((h or "").strip().lstrip("\ufeff") in ANNOTATE_CHECK_HEADERS for h in headers)
         if "id" not in cols or ("resource_type" not in cols and "resource_label" not in cols):
             sheet.problems.append(
                 Problem(path, 1, "「リソースの種類」と「ID」の列が見つかりません。report が出した CSV の列名を変えずに使ってください")
@@ -133,6 +144,11 @@ def read_sheets(paths, type_labels) -> Sheet:
             if not any(c.strip() for c in row):
                 continue
             rtype = cell(row, "resource_type") or _type_from_label(cell(row, "resource_label"), type_labels)
+            if annotated:
+                label = cell(row, "resource_type") or cell(row, "resource_label")
+                # annotate が足した行（依存で含めるリソース、行に結び付かない問題）は判断の対象ではない
+                if (not label and not cell(row, "id")) or label in DEPENDENCY_ONLY_KINDS or label in DEPENDENCY_ONLY_KINDS.values():
+                    continue
             if rtype not in type_labels:
                 sheet.problems.append(Problem(path, line, f"リソースの種類 '{cell(row, 'resource_type') or cell(row, 'resource_label')}' が分かりません"))
                 continue
