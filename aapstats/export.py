@@ -170,6 +170,18 @@ UJT_TYPE = {
 }
 
 
+OBJECT_PLURAL = {
+    "organization": "organizations",
+    "team": "teams",
+    "job_template": "job_templates",
+    "workflow_job_template": "workflow_job_templates",
+    "project": "projects",
+    "inventory": "inventories",
+    "credential": "credentials",
+    "execution_environment": "execution_environments",
+}
+
+
 def _sf(item, *path):
     cur = item.get("summary_fields") or {}
     for p in path:
@@ -237,7 +249,12 @@ class Exporter:
     def _all_credential_types(self):
         """組み込みを含むすべての認証情報タイプ（秘密の入力項目を知るため）。"""
         path = self.client.layout.resource_path("credential_types")
-        return {t["id"]: t for t in self.client.paginate(path)}
+        types = {t["id"]: dict(t) for t in self.client.paginate(path)}
+        # 修正シートで直した名前（メモリの上の内容）を優先する
+        for t in self.ctx.items("credential_types"):
+            if t["id"] in types:
+                types[t["id"]]["name"] = t["name"]
+        return types
 
     def instance_groups(self, obj):
         url = (obj.get("related") or {}).get("instance_groups")
@@ -263,7 +280,7 @@ class Exporter:
                     s["default_environment"] = ee
             galaxy_url = (o.get("related") or {}).get("galaxy_credentials")
             if galaxy_url:
-                galaxy = [c["name"] for c in self.get_list(galaxy_url) if ("credential", c["id"]) in self.inc or c.get("managed")]
+                galaxy = [self.name("credentials", c["id"]) or c["name"] for c in self.get_list(galaxy_url) if ("credential", c["id"]) in self.inc or c.get("managed")]
                 _put(s, "galaxy_credentials", galaxy or None)
             _put(s, "instance_groups", self.instance_groups(o))
             if o.get("max_hosts"):
@@ -313,11 +330,23 @@ class Exporter:
                         "team_organization": self.org_name(t.get("organization")),
                         "role_definition": r.get("role"),
                         "object_type": kind,
-                        "object_name": r.get("name"),
+                        "object_name": self._object_name(kind, r.get("id")) or r.get("name"),
                         "object_organization": self._object_org(kind, r.get("id")),
                     }
                 )
         return out
+
+    def _object_name(self, kind, oid):
+        """ロールの対象の名前。修正シートで名前を直したときも、直したあとの名前にする。"""
+        plural = OBJECT_PLURAL.get(kind)
+        return self.name(plural, oid) if plural in self.by_id else None
+
+    def _renamed(self, kind, name):
+        """修正シートで直した組織の名前（名前だけで持っている参照のため）。"""
+        res = getattr(self.plan, "modifications", None)
+        if res is None or not isinstance(name, str):
+            return name
+        return res.renames.get(kind, {}).get(name, name)
 
     def _object_org(self, kind, oid):
         plural = {
@@ -449,7 +478,7 @@ class Exporter:
             if i.get("kind") == "constructed":
                 url = (i.get("related") or {}).get("input_inventories")
                 if url:
-                    row["input_inventories"] = [x["name"] for x in self.get_list(url)]
+                    row["input_inventories"] = [self.name("inventories", x["id"]) or x["name"] for x in self.get_list(url)]
             _put(row, "instance_groups", self.instance_groups(i))
             out.append(row)
         return out
@@ -612,7 +641,9 @@ class Exporter:
             if cred_url:
                 creds = self.get_list(cred_url)
                 if creds:
-                    related["credentials"] = [{"name": c["name"], "organization": {"name": self.org_name(c.get("organization"))}} for c in creds]
+                    related["credentials"] = [
+                        {"name": self.name("credentials", c["id"]) or c["name"], "organization": {"name": self.org_name(c.get("organization"))}} for c in creds
+                    ]
             if related:
                 node["related"] = related
             out.append(node)
@@ -707,7 +738,13 @@ class Exporter:
             for f in ("organization", "team", "role", "revoke", "order"):
                 v = m.get(f)
                 if isinstance(v, int) and f in ("organization", "team"):
-                    v = _sf(m, f, "name") or v
+                    v = self.name("organizations" if f == "organization" else "teams", v) or _sf(m, f, "name") or v
+                elif f == "organization":
+                    v = self._renamed(f, v)
+                elif f == "team":
+                    from .modifications import rename_team
+
+                    v = rename_team(getattr(self.plan, "modifications", None), v, m.get("organization"))
                 _put(row, f, v)
             triggers, masked = sanitize(m.get("triggers") or {})
             row["triggers"] = triggers
@@ -742,6 +779,9 @@ class Exporter:
             "aap_authenticator_maps": maps,
         }
         self._check_duplicate_names(data)
+        res = getattr(self.plan, "modifications", None)
+        for org in (res.new_orgs if res else []):
+            self.warn(f"組織 {org} は移行元になく、修正シートで指定したため、新しく作ります。チームのロールや組織の設定（既定の実行環境など）は、移行先で設定してください")
         return mark_unsafe(data)
 
     def _check_duplicate_names(self, data):
@@ -810,7 +850,7 @@ def write(outdir, data, exporter, manifest):
     return written + ["manifest.yml"]
 
 
-def build_manifest(client, plan, summary, sheets):
+def build_manifest(client, plan, summary, sheets, modification_sheets=None, modifications=None):
     decisions = []
     for (kind, oid), inc in sorted(plan.included.items()):
         if inc.by_human:
@@ -824,5 +864,9 @@ def build_manifest(client, plan, summary, sheets):
         "decision_sheets": list(sheets),
         "summary": summary,
         "decisions": decisions,
+        "modification_sheets": list(modification_sheets or []),
+        "modifications": [
+            {k: m[k] for k in ("kind", "id", "name", "field", "before", "after", "modification_reason", "modified_by_person", "migrated")} for m in (modifications or [])
+        ],
     }
 

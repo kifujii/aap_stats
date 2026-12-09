@@ -30,7 +30,7 @@
       name: "{{ item.name | default(omit) }}"
       organization: "{{ item.organization | default(omit) }}"
       description: "{{ item.description | default(omit) }}"
-      kind: "{{ item.kind | default(omit) }}"
+      kind: "{{ item.kind | default('') }}"
       host_filter: "{{ item.host_filter | default(omit) }}"
       variables: "{{ (((item.variables | from_yaml) or {}) if item.variables is string else item.variables) if item.variables is defined else omit }}"
       prevent_instance_group_fallback: "{{ item.prevent_instance_group_fallback | default(omit) }}"

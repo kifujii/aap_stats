@@ -98,7 +98,7 @@ INVENTORY_SYNC = """  - name: "インベントリソースを同期する（ホ�
       organization: "{{ item.organization | default(omit) }}"
       wait: true
       timeout: "{{ aap_inventory_sync_timeout | default(600) }}"
-    when: aap_sync_inventory_sources | default(true) | bool
+    when: (aap_sync_inventory_sources | default(true) | bool) and not ansible_check_mode
     loop: "{{ aap_inventory_sources if not (aap_only | default([])) else (aap_inventory_sources | selectattr('name', 'in', aap_only) | list) }}"
     loop_control:
       label: "{{ item.inventory }} / {{ item.name }}"
@@ -153,7 +153,9 @@ PLAYBOOKS = [
           "      team: \"{{ omit if item.organization is defined else (aap_credential_default_owner.team | default(omit)) }}\"\n",
           p("description"),
           # 環境によって変わる入力値（GitLab のユーザー名など）は、mapping.yml の credential_inputs で上書きする
-          "      inputs: \"{{ (item.inputs | default({})) | combine(aap_mapping.credential_inputs[item.name] | default({})) }}\"\n"],
+          "      inputs: \"{{ (item.inputs | default({})) | combine(aap_mapping.credential_inputs[item.name] | default({})) }}\"\n",
+          # チェックモード（E-8）では、比べられない秘密の値を比べない（秘密の値だけの違いでは changed にしない）
+          "      update_secrets: \"{{ not ansible_check_mode }}\"\n"],
           "aap_credentials", extra="  no_log: \"{{ aap_no_log | default(true) }}\"\n"),
     ]),
     ("05_execution_environments.yml", "実行環境を作る", "05_execution_environments.yml", [
@@ -168,7 +170,8 @@ PLAYBOOKS = [
           + ["      wait: true\n"], "aap_projects"),
     ]),
     ("08_inventories.yml", "インベントリを作る", "08_inventories.yml", [
-        T("インベントリ", "ansible.controller.inventory", [p(x) for x in ["name", "organization", "description", "kind", "host_filter"]] + [yaml_dict("variables")] + [p(x) for x in ["prevent_instance_group_fallback", "input_inventories"]] + [mapped_list("instance_groups", "instance_groups")], "aap_inventories"),
+        # kind は空（通常のインベントリ）でも渡す。省くと AAP の '' と違うと判定され、チェックモードで changed になる
+        T("インベントリ", "ansible.controller.inventory", [p(x) for x in ["name", "organization", "description"]] + ["      kind: \"{{ item.kind | default('') }}\"\n", p("host_filter")] + [yaml_dict("variables")] + [p(x) for x in ["prevent_instance_group_fallback", "input_inventories"]] + [mapped_list("instance_groups", "instance_groups")], "aap_inventories"),
     ]),
     ("09_inventory_sources.yml", "インベントリソースを作る", "09_inventory_sources.yml", [
         T("インベントリソース", "ansible.controller.inventory_source", [p(x) for x in ["name", "inventory", "organization", "description", "source", "source_path"]] + [yaml_dict("source_vars")] + [p(x) for x in ["overwrite", "overwrite_vars", "update_on_launch", "update_cache_timeout", "timeout", "verbosity", "enabled_var", "enabled_value", "host_filter", "limit", "scm_branch", "source_project", "credential", "execution_environment"]], "aap_inventory_sources", "{{ item.inventory }} / {{ item.name }}"),

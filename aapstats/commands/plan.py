@@ -7,7 +7,9 @@ export は、この計画に問題がないときだけ書き出す。
 出力:
 - table: 判断の取り込み結果のサマリー、問題の一覧、移行するリソースの一覧
 - csv  : 移行するリソースの一覧と問題の一覧（section 列で区別）
-- json : {"summary": [...], "problems": [...], "resources": [...], "skipped": [...]}
+- json : {"summary": [...], "problems": [...], "resources": [...], "skipped": [...], "modifications": [...]}
+
+--modifications で修正シート（R12-8）を指定すると、修正したあとの状態で確かめ、修正の一覧も出す。
 """
 
 import logging
@@ -21,13 +23,17 @@ log = logging.getLogger("aapstats")
 
 RESOURCE_COLUMNS = ["kind_label", "id", "name", "reason"]
 PROBLEM_COLUMNS = ["level", "kind_label", "id", "name", "message", "where"]
+MODIFICATION_COLUMNS = ["kind_label", "id", "name", "change", "modification_reason", "modified_by_person", "migrated"]
 SUMMARY_COLUMNS = ["kind_label", "migrate_total", "migrate_by_human", "migrate_by_dependency", "skipped", "unused_auto"]
 
 
 def build_rows(plan):
     resources = []
     for (kind, oid), inc in sorted(plan.included.items(), key=lambda kv: (KIND_ORDER.index(kv[0][0]) if kv[0][0] in KIND_ORDER else 99, kv[1].name or "")):
-        resources.append({"kind": kind, "kind_label": KIND_LABEL.get(kind, kind), "id": oid, "name": inc.name, "by_human": inc.by_human, "reason": reason_text(inc)})
+        reason = reason_text(inc)
+        if oid < 0:  # 修正シートで指定した、移行元にない組織（ID はない）
+            oid, reason = None, f"移行元になく、修正シートで指定したため新しく作る。{reason}"
+        resources.append({"kind": kind, "kind_label": KIND_LABEL.get(kind, kind), "id": oid, "name": inc.name, "by_human": inc.by_human, "reason": reason})
     problems = [
         {
             "level": LEVEL_LABEL[p.level],
@@ -66,10 +72,40 @@ def build_rows(plan):
     return summary, problems, resources, skipped
 
 
+def modification_rows(plan):
+    from ..modifications import describe
+
+    res = plan.modifications
+    if res is None:
+        return []
+    return [
+        {
+            "kind": m.kind,
+            "kind_label": KIND_LABEL.get(m.kind, m.kind),
+            "id": m.id,
+            "name": m.resource_name,
+            "field": m.field,
+            "before": m.before,
+            "after": m.value,
+            "change": describe(m),
+            "modification_reason": m.reason,
+            "modified_by_person": m.modified_by,
+            "migrated": (m.kind, m.id) in plan.included,
+        }
+        for m in res.applied
+    ]
+
+
+def yes_no(rows):
+    """画面の表では、「移行する」を「はい / いいえ」で出す（JSON は true / false のまま）。"""
+    return [{**r, "migrated": "はい" if r["migrated"] else "いいえ"} for r in rows]
+
+
 def run(client, args, renderer):
     sheet = read_sheets(args.decisions, TYPE_LABEL)
-    plan = compute(client, sheet, client.settings.unused_days)
+    plan = compute(client, sheet, client.settings.unused_days, modifications=args.modifications)
     summary, problems, resources, skipped = build_rows(plan)
+    mods = modification_rows(plan)
     if getattr(args, "annotate", None):
         from ..annotate import write
 
@@ -79,17 +115,21 @@ def run(client, args, renderer):
     if renderer.fmt == "json":
         import json
 
-        json.dump({"summary": summary, "problems": problems, "resources": resources, "skipped": skipped}, renderer.out, ensure_ascii=False, indent=2, default=str)
+        json.dump({"summary": summary, "problems": problems, "resources": resources, "skipped": skipped, "modifications": mods}, renderer.out, ensure_ascii=False, indent=2, default=str)
         renderer.out.write("\n")
     else:
         sections = [("summary", "■ サマリー", summary, SUMMARY_COLUMNS)]
         if problems:
             sections.append(("problems", f"■ 問題（エラー {len(plan.errors)} 件、警告 {len(problems) - len(plan.errors)} 件）", problems, PROBLEM_COLUMNS))
+        if plan.modifications is not None:
+            new_orgs = plan.modifications.new_orgs
+            title = f"■ 修正（{len(mods)} 件）" + (f"。移行元にないため新しく作る組織: {', '.join(new_orgs)}" if new_orgs else "")
+            sections.append(("modifications", title, yes_no(mods), MODIFICATION_COLUMNS))
         sections.append(("resources", f"■ 移行するリソース（{len(resources)} 件）", resources, RESOURCE_COLUMNS))
         renderer.document(sections)
 
     if plan.errors:
-        log.error("判断シートに問題が %d 件あります。直してから、もう一度 plan を実行してください（export はこの状態では書き出しません）", len(plan.errors))
+        log.error("%sに問題が %d 件あります。直してから、もう一度 plan を実行してください（export はこの状態では書き出しません）", "判断シートか修正シート" if plan.modifications is not None else "判断シート", len(plan.errors))
         return EXIT_DECISIONS
     log.info("問題はありません。移行するリソースは %d 件です。この内容で export できます", len(resources))
     return EXIT_OK
@@ -97,6 +137,12 @@ def run(client, args, renderer):
 
 def add_arguments(parser):
     parser.add_argument("--decisions", action="append", required=True, metavar="CSV", help="判断を書き込んだ判断シート（複数指定可）")
+    parser.add_argument(
+        "--modifications",
+        action="append",
+        metavar="CSV",
+        help="移行するときに名前・組織・設定を直す修正シート（複数指定可）。修正したあとの状態で確かめる",
+    )
     parser.add_argument(
         "--annotate",
         metavar="CSV",

@@ -106,3 +106,4 @@ ansible-playbook playbooks/12_job_templates.yml -e aap_env=<環境名> --ask-vau
 - 移行元の値に含まれる Jinja2 の式（`{{ }}`）には、`!unsafe` の印が付いています。適用するときに展開されず、書かれたとおりに登録されます。
 - 変数の項目（ホスト・グループ・インベントリの変数、`extra_vars`、`source_vars`）は、YAML の文字列から辞書に変えてモジュールに渡します。
 - 暗号化していない `env/*/vault.yml` は、`.gitignore` でコミットしないようにしています。暗号化した `vault.enc.yml` だけをコミットします。
+- チェックモード（ジョブテンプレートの「Job type」を「Check」、コマンドラインなら `--check`）で流すと、AAP を変更せずに、定義と違うリソースだけが `changed` になります。「ワークフロー」（ノードを毎回作り直す）と「Authentication Method」（秘密の値を比べられない）は、定義と同じでも `changed` になります。認証情報は、秘密の値の違いだけでは `changed` にしません。インベントリソースの同期は行いません。
