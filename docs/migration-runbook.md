@@ -191,6 +191,8 @@ echo $?
 
 修正シートを使うときは、`--decisions 判断シート_当日.csv` のあとに `--modifications 修正シート.csv` を付けます（B-2 の plan と同じもの）。
 
+インベントリのインスタンスグループを書き出さないと決めたとき（移行のチェックリストの「2. 移行元での準備」）は、`--no-inventory-instance-groups` も付けます。
+
 期待する結果: 終了コードが `0`。`export/` に `01_organizations.yml` から `17_authenticator_maps.yml` までと、`manifest.yml`、`mapping_values.yml`、`vault_template.yml` ができる。
 
 画面の「確かめてほしいこと」の表に出た内容は、メモしておきます（例: サーベイのパスワードの既定値は書き出さないため、E-7 で移行先の画面で入れ直す）。

@@ -81,7 +81,8 @@ class Plan:
     items: List[dict] = field(default_factory=list)  # 判定の行（report と同じ）
     ctx: Optional[Context] = None
     graph: Optional[Graph] = None
-    modifications: Optional[object] = None  # modifications.Result
+    modifications: Optional[object] = None
+    select_by: str = "each"  # modifications.Result
 
     @property
     def errors(self):
@@ -112,7 +113,11 @@ def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
     if modifications:
         _apply_modifications(plan, ctx, modifications)
     # 判断のしかたを report と同じ判定で決める。提案は使わないので、実行回数の問い合わせは省く
-    items = Judge(ctx, unused_days, datetime.now(timezone.utc), check_failures=False).run()
+    # 選び方（R12-9）は、判断シートの「判断のしかた」から読み取る（report と同じ判定で、人が判断する行を決めるため）
+    from .report import select_by_of
+
+    plan.select_by = select_by_of(sheet)
+    items = Judge(ctx, unused_days, datetime.now(timezone.utc), check_failures=False, select_by=plan.select_by).run()
     plan.items = items
     by_key = {(i["resource_type"], i["id"]): i for i in items}
 
@@ -489,12 +494,14 @@ def _check_authenticator_maps(plan, ctx):
         if kind == "team":
             t = next((x for x in ctx.items("teams") if x["id"] == oid), {})
             team_org.setdefault(inc.name, set()).add(org_name.get(t.get("organization")))
+    # 修正シートで組織を移したチーム（直したあとの名前）
+    moved = {a.resource_name for a in res.applied if a.kind == "team" and a.field == "organization"} if res is not None else set()
     for m in maps:
         if m.get("authenticator") not in auths:
             continue
         # 修正シートで名前を直したチームや組織は、直したあとの名前で比べる
         m = {**m, "team": rename_team(res, m.get("team"), m.get("organization")), "organization": renames.get("organization", {}).get(m.get("organization"), m.get("organization"))}
-        if res is not None and m.get("map_type") == "team" and m.get("team") in team_org and m.get("organization") not in team_org[m["team"]]:
+        if res is not None and m.get("map_type") == "team" and m.get("team") in moved and m.get("organization") not in team_org.get(m["team"], set()):
             plan.add(
                 WARNING,
                 f"マッピング「{m.get('name')}」は組織「{m.get('organization')}」のチーム「{m['team']}」を指しているが、修正シートでチームの組織を移した。移行先でマッピングの組織を直してください",

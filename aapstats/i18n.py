@@ -195,6 +195,7 @@ LABELS_JA = {
     "decided": "判断済み",
     "undecided": "未判断",
     "previous_sheets": "前回の判断シート",
+    "select_by": "選び方",
     # plan（R12-5）
     "kind_label": "種類",
     "migrate_total": "移行する数",

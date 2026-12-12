@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from .. import filters
 from ..decisions import AUTO, DECISION_LABEL, read_sheets
 from ..errors import ConfigError
-from ..report import CODE, PREFETCH, TYPE_LABEL, TYPE_ORDER, Judge, summary
+from ..report import CODE, PREFETCH, TYPE_LABEL, TYPE_ORDER, Judge, select_by_of, summary
 from ..resources import Context
 
 log = logging.getLogger("aapstats")
@@ -86,7 +86,7 @@ def merge_previous(items, sheet):
                 i["decision_reason"] = prev.decision_reason
                 i["decided_by"] = prev.decided_by
             elif prev.decision == AUTO:
-                notes.append("人が判断する行になった（どこからも使われなくなった）")
+                notes.append("人が判断する行になった（どこからも使われなくなった、またはワークフローから呼ばれなくなった）")
         else:
             if prev.decision and prev.decision != AUTO:
                 # 自動の行に人が判断を書いていた場合は、その判断を残す（plan で矛盾がないかを確かめる）
@@ -144,7 +144,10 @@ def run(client, args, renderer):
             hist,
         )
 
-    items = Judge(ctx, days, now, check_failures=not args.no_failure_check).run()
+    select_by = args.select_by or (select_by_of(previous) if previous is not None else "each")
+    if previous is not None and not args.select_by and select_by == "template":
+        log.info("前回の判断シートに合わせて、テンプレート単位で選ぶ判断シートを出します（1 つずつ選ぶときは --select-by each）")
+    items = Judge(ctx, days, now, check_failures=not args.no_failure_check, select_by=select_by).run()
     if previous is not None:
         merge_previous(items, previous)
     summ = summary(items)  # サマリーは絞り込み前の全体で出す
@@ -160,6 +163,7 @@ def run(client, args, renderer):
         {"item": "history_days", "value": hist},
         {"item": "failure_check", "value": not args.no_failure_check},
         {"item": "previous_sheets", "value": ", ".join(args.decisions) if args.decisions else "なし"},
+        {"item": "select_by", "value": SELECT_BY_LABEL[select_by]},
     ]
 
     if renderer.fmt == "json":
@@ -191,7 +195,16 @@ def run(client, args, renderer):
     return 0
 
 
+SELECT_BY_LABEL = {"each": "1 つずつ選ぶ", "template": "テンプレート単位で選ぶ"}
+
+
 def add_arguments(parser):
+    parser.add_argument(
+        "--select-by",
+        choices=["each", "template"],
+        help="選び方。each: テンプレートを 1 つずつ判断する（既定）。template: ワークフローから呼ばれるテンプレートは「自動」にし、"
+        "呼び出し元のワークフローを移行すれば一緒に移行する。--decisions を付けて省いたときは、前回の判断シートに合わせる",
+    )
     parser.add_argument("--unused-days", type=int, metavar="N", help="この日数より前に最後に実行されたテンプレートを未使用とみなす（既定: 90。設定ファイルの unused_days でも指定可）")
     parser.add_argument("--no-failure-check", action="store_true", help="「直近の実行がすべて失敗」の判定と実行回数の集計をしない（テンプレートごとの API の問い合わせを省く）")
     parser.add_argument("--only", metavar="CODES", help="出す行を、ツールの提案でカンマ区切りで絞る: migrate, review, unneeded, none")

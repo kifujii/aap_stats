@@ -199,8 +199,11 @@ def _put(d, key, value):
 
 
 class Exporter:
-    def __init__(self, client, plan):
+    def __init__(self, client, plan, inventory_instance_groups=True):
         self.client = client
+        # False のとき、インベントリのインスタンスグループと prevent_instance_group_fallback を書き出さない（R14）
+        self.inventory_instance_groups = inventory_instance_groups
+        self.removed_inventory_instance_groups = []  # 外したもの（manifest.yml に残す）
         self.plan = plan
         self.ctx = plan.ctx
         self.inc = plan.included
@@ -473,14 +476,33 @@ class Exporter:
             _put(row, "kind", i.get("kind"))
             _put(row, "host_filter", i.get("host_filter"))
             _put(row, "variables", i.get("variables") if i.get("variables") not in ("", "---", "{}") else None)
-            if i.get("prevent_instance_group_fallback"):
+            if i.get("prevent_instance_group_fallback") and self.inventory_instance_groups:
                 row["prevent_instance_group_fallback"] = True
             if i.get("kind") == "constructed":
                 url = (i.get("related") or {}).get("input_inventories")
                 if url:
                     row["input_inventories"] = [self.name("inventories", x["id"]) or x["name"] for x in self.get_list(url)]
-            _put(row, "instance_groups", self.instance_groups(i))
+            if self.inventory_instance_groups:
+                _put(row, "instance_groups", self.instance_groups(i))
+            else:
+                url = (i.get("related") or {}).get("instance_groups")
+                groups = [g["name"] for g in self.get_list(url)] if url else []
+                if groups or i.get("prevent_instance_group_fallback"):
+                    self.removed_inventory_instance_groups.append(
+                        {
+                            "inventory": i["name"],
+                            "organization": row["organization"],
+                            "instance_groups": groups,
+                            "prevent_instance_group_fallback": bool(i.get("prevent_instance_group_fallback")),
+                        }
+                    )
             out.append(row)
+        if self.removed_inventory_instance_groups:
+            names = "、".join(f"{r['inventory']}（{'、'.join(r['instance_groups']) or 'なし'}）" for r in self.removed_inventory_instance_groups)
+            self.warn(
+                f"インベントリ {len(self.removed_inventory_instance_groups)} 件のインスタンスグループを書き出しませんでした（--no-inventory-instance-groups）: {names}。"
+                "移行先では、テンプレート、組織、既定のインスタンスグループの順に使われます。必要なら移行のあとに付け直してください（manifest.yml の removed_inventory_instance_groups に記録）"
+            )
         return out
 
     def inventory_sources(self):
