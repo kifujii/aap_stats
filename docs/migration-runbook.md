@@ -52,15 +52,19 @@ AAP と GitLab を、移行元から移行先へ移す作業を、実行する�
 
 ## この手順で扱う秘密の値
 
-この手順では、次のトークンとパスワードを扱います。名前が似ているものがあるので、この表の名前で呼び分けます。どれも、画面やファイルに表示されたら、組織で決めた保管先（パスワード管理ツールなど）にすぐ写し、メモ帳やチャットには貼らないでください。
+この手順では、次のトークンとパスワードを扱います。移行元と移行先で名前が似ているものがあるので、この表の名前で呼び分けます。どれも、画面やファイルに表示されたら、組織で決めた保管先（パスワード管理ツールなど）にすぐ写し、メモ帳やチャットには貼らないでください。
 
-| 名前 | 作る手順 | 使う手順 | 使い終わったら |
-|---|---|---|---|
-| GitLab の管理者のトークン | A-3 | C-3、D-4 | F で失効させる |
-| AAP のトークン | A-3 | E-2 | 移行のあとも aap-config で使う（A-3 を参照） |
-| プロジェクト用デプロイトークン | C-3 で gitlab-config が作る | D-2（AAP のプロジェクトが、移行先の GitLab のリポジトリを読むのに使う） | ファイルを F で消す（トークン自体は使い続ける） |
-| aap-config 用デプロイトークン | D-5 | E-2（AAP が aap-config のリポジトリを読むのに使う） | 使い続ける |
-| Vault のパスワード | D-2 | E-2 | 使い続ける（忘れると `vault.enc.yml` を開けなくなる） |
+| 名前 | どちらの環境のものか | 作る手順 | 使う手順 | 使い終わったら |
+|---|---|---|---|---|
+| 移行元の AAP のトークン | 移行元の AAP（Read。システム監査者のユーザーで作る） | 事前に用意する（aapstats の README の「3. AAP でトークンを作る」） | A-1、B-2、B-3（aapstats が移行元の AAP を読むのに使う） | 移行元の AAP を止めるまで使い続ける |
+| 移行元の GitLab の管理者のトークン | 移行元の GitLab（管理者。スコープ `api`、`read_repository`） | 事前に用意する（aapstats の README の「gitlab-export」） | B-4（aapstats が移行元の GitLab から書き出すのに使う） | 移行が終わったら失効させる |
+| 移行先の GitLab の管理者のトークン | 移行先の GitLab（管理者。スコープ `api`） | A-3 | C-3、D-4 | F で失効させる |
+| 移行先の AAP のトークン | 移行先の AAP（Write） | A-3 | E-2 | 移行のあとも aap-config で使う（A-3 を参照） |
+| プロジェクト用デプロイトークン | 移行先の GitLab | C-3 で gitlab-config が作る | D-2（AAP のプロジェクトが、移行先の GitLab のリポジトリを読むのに使う） | ファイルを F で消す（トークン自体は使い続ける） |
+| aap-config 用デプロイトークン | 移行先の GitLab | D-5 | E-2（AAP が aap-config のリポジトリを読むのに使う） | 使い続ける |
+| Vault のパスワード | 移行先（aap-config の `vault.enc.yml` を暗号化する） | D-2 | E-2 | 使い続ける（忘れると `vault.enc.yml` を開けなくなる） |
+
+移行元の 2 つのトークンは、移行元の作業サーバーの aapstats の設定ファイル（`--profile source`）に、事前に登録しておきます。移行の当日に新しく作るのは、移行先の 2 つのトークン（A-3）です。
 
 ## 全体の流れ
 
@@ -114,14 +118,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' <移行先の GitLab>/users/sign_in   
 
 | トークン | 作る場所 | 権限 |
 |---|---|---|
-| GitLab の管理者のトークン | 移行先の GitLab に管理者でログインし、右上のアイコン →「Edit profile」→「Access tokens」→「Add new token」 | スコープ `api` |
-| AAP のトークン | 移行先の AAP に管理者でログインし、右上のユーザー名 →「User details」→「Tokens」→「Create token」 | Write |
+| 移行先の GitLab の管理者のトークン | 移行先の GitLab に管理者でログインし、右上のアイコン →「Edit profile」→「Access tokens」→「Add new token」 | スコープ `api` |
+| 移行先の AAP のトークン | 移行先の AAP に管理者でログインし、右上のユーザー名 →「User details」→「Tokens」→「Create token」 | Write |
 
 - 作ったトークンは、その場でしか表示されません。保管先に写します。
-- GitLab の管理者のトークンの有効期限は、移行の日の数日後にします。
-- AAP のトークンは、移行のあとも aap-config のジョブ（E-5 で作る `aap-config-apply`）が使います。有効期限が切れるとジョブが失敗するので、期限と、期限が来たときに作り直す担当者を決めておきます。
+- 移行先の GitLab の管理者のトークンの有効期限は、移行の日の数日後にします。
+- 移行先の AAP のトークンは、移行のあとも aap-config のジョブ（E-5 で作る `aap-config-apply`）が使います。有効期限が切れるとジョブが失敗するので、期限と、期限が来たときに作り直す担当者を決めておきます。
 
-> **確認が必要**: AAP のトークンを、管理者のユーザーで作るか、aap-config 専用のユーザーを作るかは、移行先の運用に合わせて決めてください。
+> **確認が必要**: 移行先の AAP のトークンを、管理者のユーザーで作るか、aap-config 専用のユーザーを作るかは、移行先の運用に合わせて決めてください。
 
 ### A-4. 書き出しと組み立てを、一度試す
 
@@ -250,6 +254,8 @@ tar czf bundle.tar.gz -C bundle .
 sha256sum bundle.tar.gz > bundle.tar.gz.sha256
 ```
 
+`bundle.tar.gz.sha256` には、`bundle.tar.gz` のハッシュ値（ファイルの中身から計算した値）が入ります。媒体で運ぶ途中で、ファイルが壊れたり、コピーが途中で切れたりしていないかを、移行先で確かめるため（C-1）に作ります。ファイルを書き換えられていないことの証明にはなりません（ハッシュ値のファイルも一緒に運ぶため）。
+
 `bundle.tar.gz` と `bundle.tar.gz.sha256` を、決められた手順で媒体に移し、移行先の管理サーバーに運びます。
 
 ## C. 移行先の GitLab に移す
@@ -261,7 +267,7 @@ C の作業は、移行先の管理サーバーで行います。
 ```
 mkdir -p ~/migration && cd ~/migration
 cp <媒体のパス>/bundle.tar.gz <媒体のパス>/bundle.tar.gz.sha256 .
-sha256sum -c bundle.tar.gz.sha256          # bundle.tar.gz: OK と出る
+sha256sum -c bundle.tar.gz.sha256          # bundle.tar.gz: OK と出る（運ぶ途中で壊れていない）
 umask 077 && tar xzf bundle.tar.gz
 ls                                          # aap-config  gitlab-config  manifest.yml  plan_当日.txt などが出る
 sed -n '/^todo:/,$p' manifest.yml           # 移行先で確かめること・書き込むことの一覧
@@ -291,7 +297,7 @@ sed -n '/^todo:/,$p' manifest.yml           # 移行先で確かめること・�
 
 ```
 cd ~/migration/gitlab-config
-read -rs GITLAB_TOKEN && export GITLAB_TOKEN      # GitLab の管理者のトークンを貼り付けて Enter（画面には出ない）
+read -rs GITLAB_TOKEN && export GITLAB_TOKEN      # 移行先の GitLab の管理者のトークンを貼り付けて Enter（画面には出ない）
 ansible-playbook playbooks/apply.yml -e gitlab_env=target 2>&1 | tee ../gitlab-apply.log
 ```
 
@@ -408,7 +414,7 @@ git remote add origin <移行先の GitLab>/<グループ>/aap-config.git
 git push -u origin main
 ```
 
-`git push` でユーザー名とパスワードを聞かれたら、ユーザー名に GitLab の管理者のユーザー名、パスワードに GitLab の管理者のトークンを入力します。
+`git push` でユーザー名とパスワードを聞かれたら、ユーザー名に移行先の GitLab の管理者のユーザー名、パスワードに移行先の GitLab の管理者のトークンを入力します。
 
 期待する結果: 移行先の GitLab の画面で aap-config を開くと、`playbooks/`、`objects/`、`env/` が見える。
 
@@ -451,7 +457,7 @@ E の作業は、移行先の AAP の画面で行います。aap-config をジ�
 | Name | Credential type | 入力する値 |
 |---|---|---|
 | `aap-config-gitlab` | Source Control | Username と Password（または Token）に、aap-config 用デプロイトークン（D-5）の Username と Token |
-| `aap-config-aap` | Red Hat Ansible Automation Platform | 「Red Hat Ansible Automation Platform」の欄に移行先の AAP の URL、「OAuth Token」に AAP のトークン（A-3）、「Verify SSL」にチェック |
+| `aap-config-aap` | Red Hat Ansible Automation Platform | 「Red Hat Ansible Automation Platform」の欄に移行先の AAP の URL、「OAuth Token」に移行先の AAP のトークン（A-3）、「Verify SSL」にチェック |
 | `aap-config-vault` | Vault | 「Vault Password」に、Vault のパスワード（D-2） |
 
 ### E-3. インベントリを作る
@@ -558,7 +564,7 @@ ls -a ~/migration                          # 何も残っていないこと
 
 **移行先の GitLab（画面）**
 
-- GitLab の管理者のトークンを失効させます（右上のアイコン →「Edit profile」→「Access tokens」→ 該当するトークンの「Revoke」）。
+- 移行先の GitLab の管理者のトークンを失効させます（右上のアイコン →「Edit profile」→「Access tokens」→ 該当するトークンの「Revoke」）。
 
 **移行元の作業サーバー**
 
@@ -580,8 +586,9 @@ aap-config のリポジトリは、移行先の GitLab に残します。移行�
 
 | 症状 | 原因と対処 |
 |---|---|
-| A-1 で接続のエラーが出る、または `user_role` が「一般ユーザー」 | 設定ファイルの接続先かトークンの誤り、またはトークンのユーザーの権限不足。aapstats の README の「導入」を見直す |
+| A-1 で接続のエラーが出る、または `user_role` が「一般ユーザー」 | 設定ファイルの接続先か、移行元の AAP のトークンの誤り、またはトークンのユーザーの権限不足。aapstats の README の「導入」を見直す |
 | A-2 で ansible が 2.14 より古い、または curl の結果が 200 以外（`000` は接続できない、証明書のエラーは信頼する CA の不足） | 移行先の管理サーバーの担当者に相談する |
+| C-1 の `sha256sum -c` で `FAILED` と出た | 運ぶ途中で `bundle.tar.gz` が壊れたか、コピーが途中で切れた。展開せずに、移行元の作業サーバーにある `bundle.tar.gz` と `bundle.tar.gz.sha256` を、媒体に移し直して運び直す |
 | C-3 で、インポートのやり直しを繰り返したあと、失敗して止まった | GitLab 全体の設定が行き渡らなかった（やり直しは既定で 10 回まで）。数分待ってから、C-3 の `ansible-playbook` のコマンドをもう一度実行する |
 | C-4 で「すでにあるため取り込まない」になった | 移行先に同じパスのプロジェクトがすでにある。移行先の GitLab の画面でそのプロジェクトを開き、作成日時と中身を確かめる。準備のときに流してできたものだと確かめられたときだけ、「Settings」→「General」→「Advanced」→「Delete project」で削除し、C-3 をもう一度実行する。移行先で以前から使われているプロジェクトだったときは、削除せず、作業を止めて関係者に相談する |
 | C-4 で「git bundle でコードだけを移した」になった | ログの「インポートの結果」に理由が出る。Merge Request などを移す必要があるなら、関係者と相談する |
