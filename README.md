@@ -45,7 +45,7 @@ plan            判断の漏れと矛盾を確かめる（問題がなくなる�
 export          移行するリソースを YAML に書き出す
 gitlab-export   GitLab の定義とプロジェクトを書き出す
         ↓
-bundle          gitlab-config と aap-config を組み立てる ──→ 媒体で運ぶ
+bundle          gitlab-config と aap-config を組み立てる ──→ USB メモリや共有ファイルサーバーを介してコピーする
                                                              ↓
                                                   gitlab-config（移行先の管理サーバーの ansible-core）が GitLab に作る
                                                   aap-config（移行先の GitLab に置き、AAP のジョブとして流す）が AAP に作る

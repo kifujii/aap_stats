@@ -83,7 +83,7 @@ AAP と GitLab を、移行元から移行先へ移すときの作業を、時�
   - `output/notices_<環境名>_<日時>/`（ユーザーごとの案内）
   - `output/deploy_tokens_<環境名>.yml`（デプロイトークン。Vault に入れたあと）
   - `imports/` のファイル
-- [ ] 移行元の作業サーバー（`export/`、`gitlab/`、`bundle/`、`bundle.tar.gz`）、移行先の管理サーバー（展開した `gitlab-config/`、`aap-config/`、`bundle.tar.gz`、ログ）、媒体から、書き出しと組み立てたものを消す（手順書の F）
+- [ ] 移行元の作業サーバー（`export/`、`gitlab/`、`bundle/`、`bundle.tar.gz`）、移行先の管理サーバー（展開した `gitlab-config/`、`aap-config/`、`bundle.tar.gz`、ログ）、運ぶのに使った USB メモリなどの媒体や共有ファイルサーバーから、書き出しと組み立てたものを消す（手順書の F）
 - [ ] 移行先の GitLab の管理者のトークンを失効させる（手順書の F）
 - [ ] 必要なら、移行元のユーザーの公開メールアドレスを元に戻す（空にする。当日の書き出しが終わっていれば戻してよい）
 - [ ] 利用者に、移行先の GitLab と AAP の URL を知らせる。git の remote の URL を移行先に変える必要があることも伝える
