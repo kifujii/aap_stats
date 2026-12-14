@@ -135,7 +135,9 @@ class TestModificationTemplate(Base):
         got = {(r["リソースの種類"], r["名前（確認用）"], r["直す項目"]): r["今の値"] for r in rows}
         self.assertEqual(got[("ジョブテンプレート", "active", "プロジェクト")], "main-proj")
         self.assertEqual(got[("ジョブテンプレート", "active", "インベントリ")], "inv")
-        self.assertEqual(got[("ジョブテンプレート", "active", "組織")], "Org1")
+        # 直せない項目（テンプレートの組織、URL、イメージ）は出さない（R12-14）
+        self.assertNotIn(("ジョブテンプレート", "active", "組織"), got)
+        self.assertFalse(any(k[2] in ("URL", "イメージ") for k in got))
         self.assertIn(("ジョブテンプレート", "in-live-wf", "名前"), got)  # 依存で含めるものも出す
         self.assertNotIn(("ジョブテンプレート", "never", "名前"), got)  # 移行しないものは出さない
         self.assertFalse(any(k[1] == "builtin" for k in got))  # 組み込みは出さない

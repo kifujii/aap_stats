@@ -86,6 +86,11 @@ KIND_FIELDS = {
 SF_KEYS = dict(REFS)
 
 # 直せる項目（export が書き出す設定の項目）。名前・組織・参照の項目は別に扱う
+# 修正シートでは直せない項目（R12-14）。項目 → 理由
+NOT_EDITABLE = {
+    "scm_url": "移行先の GitLab の URL への置き換えは、bundle が作る mapping.yml の scm_urls で行います。移行元の URL の誤りも、mapping.yml で正しい URL に置き換えてください",
+    "image": "移行先のイメージへの置き換えは、mapping.yml の execution_environment_images で行います。移行元のイメージの誤りも、mapping.yml で正しいイメージに置き換えてください",
+}
 SCALAR_FIELDS = {
     "description", "scm_branch", "scm_refspec", "scm_url", "scm_clean", "scm_delete_on_update", "scm_track_submodules",
     "scm_update_on_launch", "scm_update_cache_timeout", "allow_override", "timeout", "playbook", "image", "pull",
@@ -267,6 +272,7 @@ def apply(ctx, mods) -> Result:
         return 2 if m.field == "organization" else 3
 
     new_org_id = -1
+    jt_orgs = []  # ジョブテンプレートの組織の行。プロジェクトの組織が決まってから確かめる（R12-14）
     for m in sorted(mods, key=order):
         obj = by_id[m.kind].get(m.id)
         label = KINDS[m.kind][0]
@@ -283,6 +289,12 @@ def apply(ctx, mods) -> Result:
             res.problems.append(Problem("warning", f"修正シートの名前（{m.name}）と AAP の名前（{obj.get('name')}）が違います。ID で対応づけました", m))
         if obj.get("managed"):
             res.problems.append(Problem("error", f"{label} {obj.get('name')} は組み込みのため、直せません", m))
+            continue
+        if m.field in NOT_EDITABLE:
+            res.problems.append(Problem("error", f"{label}の「{m.field_label}」は、修正シートでは直せません。{NOT_EDITABLE[m.field]}", m))
+            continue
+        if m.kind == "job_template" and m.field == "organization":
+            jt_orgs.append((m, obj))
             continue
         try:
             if m.field == "name":
@@ -353,6 +365,7 @@ def apply(ctx, mods) -> Result:
         res.applied.append(m)
         res.touched.add((m.kind, m.id))
 
+    _check_job_template_orgs(res, by_id, jt_orgs)
     _align_job_template_orgs(res, by_id)
     for m in res.applied:  # 名前を直したリソースは、どの行も直したあとの名前で示す
         m.resource_name = by_id[m.kind][m.id].get("name")
@@ -364,20 +377,42 @@ def apply(ctx, mods) -> Result:
 AUTO_BY = "aapstats（自動）"
 
 
+def _check_job_template_orgs(res, by_id, rows):
+    """ジョブテンプレートの組織の行を確かめる（R12-14）。
+
+    AAP では、テンプレートの組織は常にプロジェクトの組織になるため、テンプレートの組織は直せない。
+    値が（修正を当てたあとの）プロジェクトの組織と同じなら、何もしない（組織は _align_job_template_orgs でそろう）。
+    違えばエラーにする。
+    """
+    for m, t in rows:
+        p = by_id["project"].get(t.get("project")) or {}
+        p_org = (by_id["organization"].get(p.get("organization")) or {}).get("name")
+        if p and m.value == p_org:
+            continue
+        where = f"使うプロジェクト {p.get('name')} の組織（{p_org}）" if p else "プロジェクトを使わないテンプレートの組織"
+        res.problems.append(
+            Problem(
+                "error",
+                f"ジョブテンプレートの組織は直せません。AAP では、テンプレートの組織は{where}になります。"
+                "組織を変えたいときは、プロジェクトの組織を直すか、テンプレートのプロジェクトを別の組織のプロジェクトに付け替えてください（テンプレートの組織は自動でそろいます）",
+                m,
+            )
+        )
+
+
 def _align_job_template_orgs(res, by_id):
     """プロジェクトの組織や、テンプレートのプロジェクトを直したとき、ジョブテンプレートの組織をプロジェクトの組織にそろえる（R12-13）。
 
     AAP は、ジョブテンプレートを保存するたびに、テンプレートの組織をプロジェクトの組織で上書きする（移行先の AAP 2.6 で確認）。
     移行先のモジュールは、プロジェクトをテンプレートの組織の中で探すため、そろえないとテンプレートを作れない。
-    テンプレートの組織を修正シートで直したときは、人の指定を優先し、自動では変えない（違えば plan がエラーにする）。
+    テンプレートの組織は、修正シートでは直せない（R12-14、_check_job_template_orgs）。
     """
     moved_projects = {m.id for m in res.applied if m.kind == "project" and m.field == "organization"}
-    explicit = {m.id for m in res.applied if m.kind == "job_template" and m.field == "organization"}
     project_changed = {m.id for m in res.applied if m.kind == "job_template" and m.field == "project"}
     org_name = lambda oid: (by_id["organization"].get(oid) or {}).get("name")  # noqa: E731
     for tid, t in sorted(by_id["job_template"].items()):
         pid = t.get("project")
-        if tid in explicit or not pid or (pid not in moved_projects and tid not in project_changed):
+        if not pid or (pid not in moved_projects and tid not in project_changed):
             continue
         p = by_id["project"].get(pid) or {}
         if p.get("organization") is None or p.get("organization") == t.get("organization"):
@@ -435,11 +470,11 @@ TEMPLATE_FIELDS = {
     "team": ["名前", "組織", "説明"],
     "credential_type": ["名前", "説明"],
     "credential": ["名前", "組織", "説明"],
-    "execution_environment": ["名前", "組織", "説明", "イメージ"],
-    "project": ["名前", "組織", "説明", "URL", "ブランチ", "認証情報", "既定の実行環境"],
+    "execution_environment": ["名前", "組織", "説明"],
+    "project": ["名前", "組織", "説明", "ブランチ", "認証情報", "既定の実行環境"],
     "inventory": ["名前", "組織", "説明", "変数"],
     "inventory_source": ["名前", "説明", "プロジェクト", "ソースのパス", "認証情報", "実行環境"],
-    "job_template": ["名前", "組織", "説明", "プロジェクト", "Playbook", "インベントリ", "認証情報", "実行環境", "制限", "追加の変数"],
+    "job_template": ["名前", "説明", "プロジェクト", "Playbook", "インベントリ", "認証情報", "実行環境", "制限", "追加の変数"],
     "workflow_job_template": ["名前", "組織", "説明", "インベントリ", "追加の変数"],
     "schedule": ["名前", "説明", "スケジュール", "有効"],
 }
