@@ -224,5 +224,40 @@ class TestLocalAuthenticator(Base):
                 self.assertIn("移行先の「Local Database Authenticator」に付けて書き出す", stdout + err)
 
 
+class TestInstallerLike(Base):
+    """インストール時に作られたと思われる、まだ扱いを決めていないものを plan でエラーにする（R12-16）。"""
+
+    def routes(self, ssh_created, jt_created="2027-01-10T09:00:00Z"):
+        r = routes()
+        base = [k for k in r if k.endswith("credentials/")][0][: -len("credentials/")]
+        for c in r[base + "credentials/"]["results"]:
+            if c["name"] == "ssh":  # active が使う
+                c["created"] = ssh_created
+        for t in r[base + "job_templates/"]["results"]:
+            t["created"] = jt_created
+        return r
+
+    def plan(self, rts):
+        sheet, _ = self.sheet(rts)
+        code, out, _ = run("plan", "--decisions", sheet, "--format", "json", rts=rts)
+        data = json.loads(out)
+        return code, [p for p in data["problems"] if "インストール時に作られたと思われる" in p["message"]]
+
+    def test_created_with_builtin_is_error(self):
+        code, errs = self.plan(self.routes("2026-12-07T05:39:00Z"))  # 組み込みの実行環境の 2 分後
+        self.assertEqual(code, 3)
+        self.assertEqual([(e["kind"], e["name"], e["level_code"]) for e in errs], [("credential", "ssh", "error")])
+        self.assertIn("1 分の差", errs[0]["message"])
+
+    def test_created_later_is_ok(self):
+        code, errs = self.plan(self.routes("2026-12-07T06:30:00Z"))  # 50 分後（お客様が作ったもの）
+        self.assertEqual((code, errs), (0, []))
+
+    def test_handled_ones_are_not_reported(self):
+        # Default execution environment（R12-11）は組み込みと同じときに作られているが、扱いを決めているので出さない
+        code, errs = self.plan(self.routes("2026-12-07T06:30:00Z", jt_created="2026-12-07T05:40:00Z"))
+        self.assertEqual({e["name"] for e in errs}, {"active"})  # テンプレートは引っかかるが、実行環境は出ない
+
+
 if __name__ == "__main__":
     unittest.main()
