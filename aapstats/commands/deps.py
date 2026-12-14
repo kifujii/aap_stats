@@ -24,7 +24,7 @@
 import logging
 
 from ..errors import ConfigError
-from ..resources import Context, _sf
+from ..resources import Context, _sf, installer_ee_ids
 
 log = logging.getLogger("aapstats")
 
@@ -82,6 +82,7 @@ class Graph:
         self.sources_by_inventory = {}
         for src in ctx.items("inventory_sources"):
             self.sources_by_inventory.setdefault(src.get("inventory"), []).append(src)
+        self.installer_ees = installer_ee_ids(ctx)  # AAP がインストール時に作った実行環境（R12-11）
         self.flat = {}  # (kind, id) → {"kind", "id", "name", "required_by": set()}
         self.expanded = set()  # ツリーで中身を展開済みの (kind, id)
         self.root = None
@@ -150,8 +151,12 @@ class Graph:
         e = self.by_id["execution_environments"].get(eid)
         if not e:
             return self.missing("execution_environment", eid, parent)
+        if e.get("managed") or eid in self.installer_ees:
+            # 移行先にも最初からある。レジストリの認証情報も移行先のものを使うため、たどらない
+            note = "組み込み" if e.get("managed") else "インストール時のもの（移行先にもある）"
+            return self.node("execution_environment", eid, e["name"], parent, note=note)
         children = [self.credential(e["credential"], e["name"])] if e.get("credential") else []
-        note = "組み込み" if e.get("managed") else e.get("image")
+        note = e.get("image")
         return self.node("execution_environment", eid, e["name"], parent, note=note, children=children)
 
     # ------------------------------------------------------ プロジェクト・在庫

@@ -11,6 +11,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from .output import parse_dt
+
 log = logging.getLogger("aapstats")
 
 # どの列にも出さない項目（R2-6）。行を組み立てるときに参照しないが、念のため最後に取り除く
@@ -134,6 +136,33 @@ class Context:
             if w.get("webhook_credential"):
                 refs["credential"][w["webhook_credential"]] += 1
         return refs
+
+
+# AAP がインストール時に作る実行環境の名前（R12-11）
+INSTALLER_EE_NAMES = {"Default execution environment", "Minimal execution environment"}
+# 組み込みの実行環境（Control Plane）と同じときに作られたとみなす幅
+INSTALLER_EE_WINDOW_SECONDS = 600
+
+
+def installer_ee_ids(ctx):
+    """AAP がインストール時に作った実行環境（組み込みではないもの）の ID（R12-11）。
+
+    「Default execution environment」「Minimal execution environment」は managed ではないが、
+    移行先の AAP もインストール時に同じ名前で作る。移行すると、移行先のもの（2.6 のイメージ）を
+    移行元の値で上書きしてしまうため、組み込みのものと同じく「移行先にもある」ものとして扱う。
+    見分け方: 組織に属さず、上の名前のもの、または組み込みの実行環境と同じとき（前後 10 分）に作られたもの。
+    """
+    ees = ctx.items("execution_environments")
+    times = [parse_dt(e.get("created")) for e in ees if e.get("managed")]
+    times = [t for t in times if t]
+    ids = set()
+    for e in ees:
+        if e.get("managed") or e.get("organization"):
+            continue
+        t = parse_dt(e.get("created"))
+        if e.get("name") in INSTALLER_EE_NAMES or (t and any(abs((t - m).total_seconds()) <= INSTALLER_EE_WINDOW_SECONDS for m in times)):
+            ids.add(e["id"])
+    return ids
 
 
 @dataclass
