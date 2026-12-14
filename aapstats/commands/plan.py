@@ -105,7 +105,7 @@ def run(client, args, renderer):
     if getattr(args, "modification_template", None) and args.modifications:
         raise ConfigError("--modification-template と --modifications は一緒に指定できません。ひな形は、修正を当てる前の値で作るためです")
     sheet = read_sheets(args.decisions, TYPE_LABEL)
-    plan = compute(client, sheet, client.settings.unused_days, modifications=args.modifications)
+    plan = compute(client, sheet, client.settings.unused_days, modifications=args.modifications, allow_custom_roles=args.allow_custom_roles)
     summary, problems, resources, skipped = build_rows(plan)
     mods = modification_rows(plan)
     if getattr(args, "annotate", None):
@@ -151,6 +151,11 @@ def run(client, args, renderer):
 
 
 def add_arguments(parser):
+    parser.add_argument(
+        "--allow-custom-roles",
+        action="store_true",
+        help="チームのロールで使うカスタムロールを、移行先で同じ名前で作ったときに付ける。カスタムロールのエラーを警告にする（カスタムロールは移行しない）",
+    )
     parser.add_argument("--decisions", action="append", required=True, metavar="CSV", help="判断を書き込んだ判断シート（複数指定可）")
     parser.add_argument(
         "--modifications",

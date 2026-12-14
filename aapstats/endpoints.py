@@ -71,6 +71,14 @@ RESOURCES = {
         Resource(
             "role_team_assignments", CONTROLLER, "role_team_assignments/", "チームのロール割り当て", flavors=(GATEWAY,)
         ),
+        # カスタムロールと、ユーザーへのロール割り当て（R12-17、R12-18）。移行はせず、plan で知らせるために読む
+        Resource(
+            "role_definitions", CONTROLLER, "role_definitions/", "カスタムロール", default_params={"managed": "false"}, flavors=(GATEWAY,)
+        ),
+        Resource(
+            "role_user_assignments", CONTROLLER, "role_user_assignments/", "ユーザーのロール割り当て", flavors=(GATEWAY,)
+        ),
+        Resource("users", CONTROLLER, "users/", "ユーザー", flavors=(GATEWAY,)),
         # 統計の材料
         Resource("jobs", CONTROLLER, "jobs/", "ジョブ実行履歴"),
         Resource("workflow_jobs", CONTROLLER, "workflow_jobs/", "ワークフロー実行履歴"),

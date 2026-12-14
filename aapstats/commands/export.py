@@ -24,7 +24,7 @@ def run(client, args, renderer):
         raise ConfigError(f"書き出し先 {outdir} は空ではありません。別のディレクトリを指定するか、上書きするときは --force を付けてください")
 
     sheet = read_sheets(args.decisions, TYPE_LABEL)
-    plan = compute(client, sheet, client.settings.unused_days, modifications=args.modifications)
+    plan = compute(client, sheet, client.settings.unused_days, modifications=args.modifications, allow_custom_roles=args.allow_custom_roles)
     summary, problems, resources, skipped = build_rows(plan)
     mods = modification_rows(plan)
 
@@ -66,6 +66,11 @@ def run(client, args, renderer):
 
 
 def add_arguments(parser):
+    parser.add_argument(
+        "--allow-custom-roles",
+        action="store_true",
+        help="チームのロールで使うカスタムロールを、移行先で同じ名前で作ったときに付ける。カスタムロールのエラーを警告にする（カスタムロールは移行しない）",
+    )
     parser.add_argument("--decisions", action="append", required=True, metavar="CSV", help="判断を書き込んだ判断シート（複数指定可）")
     parser.add_argument(
         "--modifications",

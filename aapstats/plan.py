@@ -83,6 +83,7 @@ class Plan:
     graph: Optional[Graph] = None
     modifications: Optional[object] = None
     select_by: str = "each"
+    allow_custom_roles: bool = False  # 移行先でカスタムロールを作ったので、エラーを警告にする（R12-17）
     # 移行するものが使う、AAP がインストール時に作ったもの（R12-11、R12-12）。(種類, ID, 名前) → 使っているもの
     installer_refs: Dict[Tuple[str, int, str], List[str]] = field(default_factory=dict)
 
@@ -99,13 +100,13 @@ class Plan:
 def prefetch_names(client):
     names = list(dict.fromkeys(DEPS_PREFETCH + REPORT_PREFETCH))
     if client.layout.supports("role_team_assignments"):
-        names += ["role_team_assignments", "gateway_teams", "authenticator_maps"]
+        names += ["role_team_assignments", "gateway_teams", "authenticator_maps", "role_definitions", "role_user_assignments", "users"]
     return names
 
 
-def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
+def compute(client, sheet: Sheet, unused_days=90, modifications=None, allow_custom_roles=False) -> Plan:
     """modifications: 修正シートのパスの一覧（なければ None）。"""
-    plan = Plan()
+    plan = Plan(allow_custom_roles=allow_custom_roles)
     for p in sheet.problems:
         plan.problems.append(Problem(ERROR, p.message, where=f"{p.file} の {p.line} 行目", file=p.file, line=p.line))
 
@@ -227,6 +228,7 @@ def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
                 plan.unused_auto.append(item)
 
     _check_teams(plan, ctx)
+    _check_user_roles(plan, ctx)
     _check_authenticator_maps(plan, ctx)
     _check_ambiguous_refs(plan, ctx)
     _check_installer_like(plan, ctx)
@@ -531,6 +533,95 @@ def _check_ambiguous_refs(plan, ctx):
                     )
 
 
+def _check_custom_roles(plan, ctx, teams):
+    """移行するチームのロールに、カスタムロール（組み込みでないロールの定義）があればエラーにする（R12-17）。
+
+    カスタムロールは移行しない。移行先に同じ名前のロールがなければ、aap-config の 15 番（チームのロール）が当日に失敗する。
+    移行先で同じ名前と権限のロールを先に作ったら、--allow-custom-roles で警告にして進める。
+    """
+    if not ctx.client.layout.supports("role_definitions"):
+        return
+    from .errors import PermissionDenied
+
+    try:
+        custom = {d["id"]: d for d in ctx.items("role_definitions") if not d.get("managed")}
+        assigns = ctx.items("role_team_assignments")
+    except PermissionDenied:
+        plan.add(WARNING, "ロールの定義を読む権限がないため、カスタムロールを使うチームのロールを確かめられない")
+        return
+    if not custom:
+        return
+    by_id = {inc.id: inc for inc in teams}
+    found = {}  # チーム ID → [(ロール, 対象)]
+    for a in assigns:
+        if a.get("team") not in by_id or a.get("role_definition") not in custom:
+            continue
+        kind = ROLE_KIND.get(str((a.get("content_type") or "").split(".")[-1]).replace(" ", "").lower())
+        oid = int(a["object_id"]) if str(a.get("object_id") or "").isdigit() else a.get("object_id")
+        if kind is None or (kind, oid) not in plan.included:
+            continue  # 書き出さないロール（対象を移行しない）
+        found.setdefault(a["team"], []).append(f"{custom[a['role_definition']].get('name')}: {_sf_get(a, 'content_object', 'name') or oid}")
+    level = WARNING if plan.allow_custom_roles else ERROR
+    for tid, roles in sorted(found.items()):
+        inc = by_id[tid]
+        msg = f"チームのロール（{'、'.join(sorted(roles))}）は、カスタムロール（組み込みでないロールの定義）を使っている。aapstats はカスタムロールを移行しないため、"
+        if plan.allow_custom_roles:
+            msg += "移行先に同じ名前のロールがあることを確かめてください（--allow-custom-roles を指定したため警告にした）"
+        else:
+            msg += (
+                "移行先に同じ名前のロールがないと、aap-config の 15 番（チームのロール）が失敗する。"
+                "移行先の AAP で同じ名前と権限のロールを先に作り、plan と export に --allow-custom-roles を付けてください"
+            )
+        plan.add(level, msg, "team", tid, inc.name)
+
+
+def _check_user_roles(plan, ctx):
+    """移行するリソースに、ユーザーへ直接付けたロールがあれば警告する（R12-18）。
+
+    ユーザーとユーザーへのロールは移行しない（R2）。移行先では付かないことを知らせ、付け直すかを人が決める。
+    システム管理者は、もともとすべての権限を持つため知らせない。
+    """
+    if not ctx.client.layout.supports("role_user_assignments"):
+        return
+    from .errors import PermissionDenied
+
+    try:
+        assigns = ctx.items("role_user_assignments")
+        superusers = {u["id"] for u in ctx.items("users") if u.get("is_superuser")}
+    except PermissionDenied:
+        plan.add(WARNING, "ユーザーのロールを読む権限がないため、移行先で付かないロールを確かめられない")
+        return
+    by_target = {}
+    for a in assigns:
+        if a.get("user") in superusers:
+            continue
+        kind = ROLE_KIND.get(str((a.get("content_type") or "").split(".")[-1]).replace(" ", "").lower())
+        oid = int(a["object_id"]) if str(a.get("object_id") or "").isdigit() else a.get("object_id")
+        if kind is None or (kind, oid) not in plan.included:
+            continue
+        user = _sf_get(a, "user", "username") or a.get("user")
+        by_target.setdefault((kind, oid), []).append(f"{user}（{_sf_get(a, 'role_definition', 'name')}）")
+    for (kind, oid), users in sorted(by_target.items()):
+        inc = plan.included[(kind, oid)]
+        plan.add(
+            WARNING,
+            f"ユーザーに直接付けたロールがある: {'、'.join(sorted(users))}。ユーザーとユーザーへのロールは移行しないため、移行先では付かない。"
+            "必要なら、移行先で付け直すか、チームのロールに置き換えてください",
+            kind,
+            oid,
+            inc.name,
+        )
+
+
+def _sf_get(item, *path):
+    cur = item.get("summary_fields") or {}
+    for p in path:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(p)
+    return cur
+
+
 def _check_teams(plan, ctx):
     """移行するチームのロールのうち、対象が移行されないものを警告する（移行先では付与されない）。"""
     teams = [inc for (kind, _), inc in plan.included.items() if kind == "team"]
@@ -544,6 +635,7 @@ def _check_teams(plan, ctx):
     except PermissionDenied:
         plan.add(WARNING, "チームのロールを読む権限がないため、ロールの対象を確かめられない")
         return
+    _check_custom_roles(plan, ctx, teams)
     for inc in teams:
         for r in roles.get(inc.id, []):
             kind = ROLE_KIND.get(str(r.get("type") or "").replace(" ", "").lower())
