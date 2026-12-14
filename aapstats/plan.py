@@ -124,7 +124,9 @@ def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
     by_key = {(i["resource_type"], i["id"]): i for i in items}
 
     # --- 判断シートの行と AAP のリソースを突き合わせる
-    installer = installer_keys(ctx)
+    from .resources_extra import local_authenticator_ids
+
+    installer = installer_keys(ctx) | {("authenticator", i) for i in local_authenticator_ids(ctx)}
     for key, e in sheet.entries.items():
         item = by_key.get(key)
         if item is None and key in installer:
@@ -499,13 +501,25 @@ def _check_teams(plan, ctx):
                 )
 
 
+def local_map_message(map_name, auth_name):
+    return (
+        f"マッピング「{map_name}」は、ローカル認証「{auth_name}」に付いている。ローカル認証は移行先にもあるため書き出さないが、"
+        f"マッピングは移行先の「{auth_name}」に付けて書き出す。移行先で同じ権限やチームの所属を与えてよいかを確かめてください"
+    )
+
+
 def _check_authenticator_maps(plan, ctx):
-    """移行する Authentication Method のマッピングが、移行しないチームや組織を指していれば警告する。"""
-    auths = {inc.id for (kind, _), inc in plan.included.items() if kind == "authenticator"}
+    """移行する Authentication Method のマッピングが、移行しないチームや組織を指していれば警告する。
+
+    ローカル認証のマッピングは、ローカル認証を書き出さなくても、移行先のローカル認証に付けて書き出す（R12-15）。
+    """
+    from .errors import PermissionDenied
+    from .resources_extra import fetch_authenticator_maps, fetch_authenticators, local_authenticator_ids
+
+    local = local_authenticator_ids(ctx)
+    auths = {inc.id for (kind, _), inc in plan.included.items() if kind == "authenticator"} | local
     if not auths:
         return
-    from .errors import PermissionDenied
-    from .resources_extra import fetch_authenticator_maps
 
     try:
         maps = fetch_authenticator_maps(ctx)
@@ -526,9 +540,12 @@ def _check_authenticator_maps(plan, ctx):
             team_org.setdefault(inc.name, set()).add(org_name.get(t.get("organization")))
     # 修正シートで組織を移したチーム（直したあとの名前）
     moved = {a.resource_name for a in res.applied if a.kind == "team" and a.field == "organization"} if res is not None else set()
+    local_names = {a["id"]: a["name"] for a in fetch_authenticators(ctx) if a["id"] in local} if local else {}
     for m in maps:
         if m.get("authenticator") not in auths:
             continue
+        if m.get("authenticator") in local:
+            plan.add(WARNING, local_map_message(m.get("name"), local_names.get(m["authenticator"])), "authenticator", m["authenticator"], local_names.get(m["authenticator"]))
         # 修正シートで名前を直したチームや組織は、直したあとの名前で比べる
         m = {**m, "team": rename_team(res, m.get("team"), m.get("organization")), "organization": renames.get("organization", {}).get(m.get("organization"), m.get("organization"))}
         if res is not None and m.get("map_type") == "team" and m.get("team") in moved and m.get("organization") not in team_org.get(m["team"], set()):
