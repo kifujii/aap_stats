@@ -53,6 +53,18 @@ TYPE_LABEL = {
 # 使われていれば「自動」（移行するテンプレートが使えば移行に含める）とする
 HUMAN_TYPES = {"job_template", "workflow_job_template", "team", "authenticator"}
 MODE_LABEL = {"human": "人が判断", "auto": "自動"}
+
+# 選び方（R12-9）。each: テンプレートを 1 つずつ判断する（既定）。
+# template: ワークフローから呼ばれるテンプレートは「自動」にし、呼び出し元のワークフローの判断に従う
+SELECT_BY = ("each", "template")
+
+
+def select_by_of(sheet):
+    """判断シートの「判断のしかた」から選び方を読み取る。テンプレートの行に「自動」があれば template。"""
+    for e in sheet.entries.values():
+        if e.resource_type in ("job_template", "workflow_job_template") and (e.decision_mode or "").strip() in ("auto", MODE_LABEL["auto"]):
+            return "template"
+    return "each"
 TYPE_ORDER = list(TYPE_LABEL)
 
 PREFETCH = [
@@ -107,8 +119,9 @@ def _names(refs, status):
 
 
 class Judge:
-    def __init__(self, ctx, unused_days, now, check_failures=True):
+    def __init__(self, ctx, unused_days, now, check_failures=True, select_by="each"):
         self.ctx = ctx
+        self.select_by = select_by
         self.client = ctx.client
         self.days = unused_days
         self.border = now - timedelta(days=unused_days)
@@ -126,6 +139,10 @@ class Judge:
         """
         self.status[(rtype, item["id"])] = status
         mode = "human" if (rtype in HUMAN_TYPES or not used_by) else "auto"
+        if self.select_by == "template" and rtype in ("job_template", "workflow_job_template") and extra.get("used_in_workflows"):
+            # テンプレート単位で選ぶときは、ワークフローから呼ばれるテンプレートを、呼び出し元の判断に任せる
+            mode = "auto"
+            used_by = [f"ワークフロー: {n}" for n in extra["used_in_workflows"]]
         self.items.append(
             {
                 "resource_type": rtype,

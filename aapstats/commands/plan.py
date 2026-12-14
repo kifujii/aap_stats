@@ -15,7 +15,7 @@ export は、この計画に問題がないときだけ書き出す。
 import logging
 
 from ..decisions import read_sheets
-from ..errors import EXIT_DECISIONS, EXIT_OK
+from ..errors import EXIT_DECISIONS, EXIT_OK, ConfigError
 from ..plan import KIND_LABEL, KIND_ORDER, LEVEL_LABEL, compute, reason_text
 from ..report import TYPE_LABEL
 
@@ -102,6 +102,8 @@ def yes_no(rows):
 
 
 def run(client, args, renderer):
+    if getattr(args, "modification_template", None) and args.modifications:
+        raise ConfigError("--modification-template と --modifications は一緒に指定できません。ひな形は、修正を当てる前の値で作るためです")
     sheet = read_sheets(args.decisions, TYPE_LABEL)
     plan = compute(client, sheet, client.settings.unused_days, modifications=args.modifications)
     summary, problems, resources, skipped = build_rows(plan)
@@ -111,6 +113,19 @@ def run(client, args, renderer):
 
         n = write(plan, args.decisions, args.annotate)
         log.info("plan の結果を書き込んだ判断シートを保存しました: %s（%d 行。「確認の結果」の列で絞り込むと、直す行が分かります）", args.annotate, n)
+    if getattr(args, "modification_template", None):
+        from ..annotate import _read_raw
+        from ..modifications import write_template
+
+        _, enc = _read_raw(args.decisions[0])  # 判断シートと同じ文字コードで出す（Excel で開くため）
+        n = write_template(plan.ctx, set(plan.included), args.modification_template, encoding=enc)
+        log.info(
+            "修正シートのひな形を保存しました: %s（%d 行）。直したい行の「直したあとの値」だけを書き換えてください。値を変えなかった行は修正として扱いません",
+            args.modification_template,
+            n,
+        )
+        if plan.errors:
+            log.warning("問題が残っているため、ひな形にない移行するリソースがあるかもしれません。問題を直したあとで、もう一度ひな形を出すことを勧めます")
 
     if renderer.fmt == "json":
         import json
@@ -142,6 +157,11 @@ def add_arguments(parser):
         action="append",
         metavar="CSV",
         help="移行するときに名前・組織・設定を直す修正シート（複数指定可）。修正したあとの状態で確かめる",
+    )
+    parser.add_argument(
+        "--modification-template",
+        metavar="CSV",
+        help="移行するリソースの修正シートのひな形を書き出す。名前・組織・説明と主な設定を 1 行に 1 項目で、今の値を入れて出す",
     )
     parser.add_argument(
         "--annotate",

@@ -38,11 +38,13 @@ def run(client, args, renderer):
         log.error("判断シートか修正シートに問題が %d 件あるため、書き出しませんでした。plan で問題を確かめて直してください", len(plan.errors))
         return EXIT_DECISIONS
 
-    exporter = Exporter(client, plan)
+    exporter = Exporter(client, plan, inventory_instance_groups=not args.no_inventory_instance_groups)
     data = exporter.build()
     manifest = build_manifest(client, plan, summary, args.decisions, args.modifications, mods)
     if plan.modifications is not None:
         manifest["new_organizations"] = list(plan.modifications.new_orgs)
+    if args.no_inventory_instance_groups:
+        manifest["removed_inventory_instance_groups"] = exporter.removed_inventory_instance_groups
     write(outdir, data, exporter, manifest)
 
     rows = [{"file": fname, "variable": var, "module": module or "（適用時に ID を引く）", "count": len(data[var])} for fname, var, module in FILES]
@@ -72,4 +74,9 @@ def add_arguments(parser):
         help="移行するときに名前・組織・設定を直す修正シート（複数指定可）。plan で確かめたものと同じものを指定する",
     )
     parser.add_argument("--output-dir", required=True, metavar="DIR", help="書き出し先のディレクトリ（空か、まだないもの）")
+    parser.add_argument(
+        "--no-inventory-instance-groups",
+        action="store_true",
+        help="インベントリのインスタンスグループと「組織のインスタンスグループを使わない」の設定を書き出さない（移行先でインスタンスグループの構成が変わるとき）",
+    )
     parser.add_argument("--force", action="store_true", help="書き出し先が空でなくても上書きする")

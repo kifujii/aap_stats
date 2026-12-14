@@ -102,6 +102,7 @@ KEYS = {
     "name": ("name", "名前（確認用）", "名前"),
     "field": ("field", "直す項目"),
     "value": ("value", "直したあとの値"),
+    "current": ("current", "今の値"),
     "reason": ("reason", "修正の理由"),
     "modified_by": ("modified_by", "修正者"),
 }
@@ -119,6 +120,7 @@ class Modification:
     modified_by: str = ""
     file: str = ""
     line: int = 0
+    current: Optional[str] = None  # ひな形の「今の値」（ひな形から作ったときだけ）
     before: Optional[str] = None  # 当てる前の値（表示用）
     resource_name: Optional[str] = None  # 当てたあとのリソースの名前
 
@@ -198,6 +200,10 @@ def read(paths) -> Tuple[List[Modification], List[Problem]]:
                 problems.append(Problem("error", "直す項目が空です", m))
                 continue
             m.field = _field_name(kind, m.field_label)
+            if "current" in cols:
+                m.current = cell(row, "current")
+                if m.value == m.current:
+                    continue  # ひな形のまま（値を変えていない）の行は、修正として扱わない
             mods.append(m)
     # 同じリソースの同じ項目を 2 回直していないか
     seen = {}
@@ -268,6 +274,10 @@ def apply(ctx, mods) -> Result:
             res.problems.append(Problem("error", f"{label}（ID {m.id}）が AAP に見つかりません{hint}", m))
             continue
         m.resource_name = obj.get("name")
+        if m.current is not None and m.field != "name":
+            now = current_text(obj, m.field, by_id, plural_of)
+            if now is not None and now != m.current:
+                res.problems.append(Problem("warning", f"修正シートの「今の値」（{m.current}）と、AAP の今の値（{now}）が違います。修正シートを作ったあとに、AAP の設定が変わった可能性があります", m))
         if m.name and m.name != obj.get("name") and not any(a.kind == m.kind and a.id == m.id and a.field == "name" for a in res.applied):
             res.problems.append(Problem("warning", f"修正シートの名前（{m.name}）と AAP の名前（{obj.get('name')}）が違います。ID で対応づけました", m))
         if obj.get("managed"):
@@ -376,6 +386,77 @@ def _refresh_summary_names(ctx, by_id, plural_of):
             u = sf.get("unified_job_template")
             if isinstance(u, dict) and obj.get("unified_job_template") in ujt and u.get("unified_job_type") != "workflow_approval":
                 u["name"] = ujt[obj["unified_job_template"]].get("name")
+
+
+# ひな形に出す項目（R12-10）。種類ごとの主な設定（日本語の項目名）
+TEMPLATE_FIELDS = {
+    "organization": ["名前", "説明"],
+    "team": ["名前", "組織", "説明"],
+    "credential_type": ["名前", "説明"],
+    "credential": ["名前", "組織", "説明"],
+    "execution_environment": ["名前", "組織", "説明", "イメージ"],
+    "project": ["名前", "組織", "説明", "URL", "ブランチ", "認証情報", "既定の実行環境"],
+    "inventory": ["名前", "組織", "説明", "変数"],
+    "inventory_source": ["名前", "説明", "プロジェクト", "ソースのパス", "認証情報", "実行環境"],
+    "job_template": ["名前", "組織", "説明", "プロジェクト", "Playbook", "インベントリ", "認証情報", "実行環境", "制限", "追加の変数"],
+    "workflow_job_template": ["名前", "組織", "説明", "インベントリ", "追加の変数"],
+    "schedule": ["名前", "説明", "スケジュール", "有効"],
+}
+TEMPLATE_HEADER = ["リソースの種類", "ID", "名前（確認用）", "直す項目", "今の値", "直したあとの値", "修正の理由", "修正者"]
+
+
+def current_text(obj, field, by_id, plural_of):
+    """項目の今の値を、修正シートに書く形の文字列にする。項目がなければ None。"""
+    if field in LIST_REFS:
+        return ", ".join(c.get("name", "") for c in (obj.get("summary_fields") or {}).get("credentials") or [] if isinstance(c, dict))
+    if field not in obj:
+        return None
+    v = obj.get(field)
+    if field in REFS:
+        if v is None:
+            return ""
+        target = by_id[plural_of[REFS[field]]].get(v)
+        return target.get("name") if target else ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if v is None:
+        return ""
+    if isinstance(v, (dict, list)):
+        return None
+    return str(v)
+
+
+def template_rows(ctx, included):
+    """移行するリソースの修正シートのひな形の行。included は (種類, ID) の集まり。"""
+    by_id = {kind: {x["id"]: x for x in ctx.items(plural)} for kind, (_, plural) in KINDS.items()}
+    plural_of = {plural: kind for kind, (_, plural) in KINDS.items()}
+    rows = []
+    for kind in KINDS:
+        for oid in sorted(i for k, i in included if k == kind and i > 0):
+            obj = by_id[kind].get(oid)
+            if obj is None or obj.get("managed"):
+                continue
+            for label in TEMPLATE_FIELDS.get(kind, []):
+                now = current_text(obj, _field_name(kind, label), by_id, plural_of)
+                if now is None:
+                    continue
+                rows.append([KINDS[kind][0], oid, obj.get("name"), label, now, now, "", ""])
+    return rows
+
+
+def write_template(ctx, included, path, encoding="utf-8-sig"):
+    rows = template_rows(ctx, included)
+    with open(path, "w", encoding=encoding, newline="", errors="replace") as f:
+        w = csv.writer(f)
+        w.writerow(TEMPLATE_HEADER)
+        w.writerows(rows)
+    try:
+        import os
+
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return len(rows)
 
 
 def describe(m: Modification) -> str:
