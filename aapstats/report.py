@@ -19,7 +19,7 @@
     認証情報タイプ … 認証情報（カスタムのタイプだけ）
     チーム         … ロールの対象。認証のマッピング（LDAP など）で使われているチームは移行対象
   組織から参照されているもの（Galaxy 認証情報、既定の実行環境）は移行対象とする。組織は移行する前提のため。
-  AAP の組み込みのリソース（managed）と、AAP がインストール時に作った実行環境（R12-11）と Demo のリソース（R12-12）は判定しない。
+  AAP の組み込みのリソース（managed）と、AAP がインストール時に作った実行環境（R12-11）、Demo のリソース（R12-12）、ローカル認証（R12-15）は判定しない。
 """
 
 import logging
@@ -495,7 +495,7 @@ class Judge:
 
     def authenticators(self):
         """Authentication Method は使われ方を自動では判断できないため、提案は出さず人が判断する（R12-3）。"""
-        from .resources_extra import _prep_authenticator, fetch_authenticators, sanitize
+        from .resources_extra import _prep_authenticator, fetch_authenticators, local_authenticator_ids, sanitize
 
         try:
             auths = fetch_authenticators(self.ctx)
@@ -503,12 +503,13 @@ class Judge:
         except PermissionDenied as e:
             log.warning("%s。Authentication Method は判断シートに含めません", e)
             return
+        local = local_authenticator_ids(self.ctx)
         for a in auths:
+            if a["id"] in local:
+                continue  # ローカル認証は移行先にも最初からある（R12-15）
             conf, _ = sanitize(a.get("configuration") or {})
             atype = (a.get("type") or "").rsplit(".", 1)[-1] or None
             reason = "使われ方を自動では判断できないため、人が判断する"
-            if atype == "local":
-                reason += "（ローカル認証は移行先にも最初からある）"
             self._put(
                 "authenticator",
                 a,

@@ -729,13 +729,17 @@ class Exporter:
     def authenticators(self):
         from .resources_extra import fetch_authenticator_maps, fetch_authenticators
 
+        from .plan import local_map_message
+        from .resources_extra import local_authenticator_ids
+
         ids = set(self.ids("authenticator"))
-        if not ids:
+        local = local_authenticator_ids(self.ctx)  # ローカル認証のマッピングも書き出す（R12-15）
+        if not ids and not local:
             return [], []
         auths = {a["id"]: a for a in fetch_authenticators(self.ctx)}
         out = []
         legacy = self.client.layout.flavor != "gateway"
-        for aid in sorted(ids):
+        for aid in sorted(ids - local):
             a = auths.get(aid)
             if not a:
                 continue
@@ -759,10 +763,12 @@ class Exporter:
             row["configuration"] = conf
             out.append(row)
         maps = []
-        names = {aid: auths[aid]["name"] for aid in ids if aid in auths}
+        names = {aid: auths[aid]["name"] for aid in ids | local if aid in auths}
         for m in fetch_authenticator_maps(self.ctx):
             if m.get("authenticator") not in names:
                 continue
+            if m["authenticator"] in local:
+                self.warn(local_map_message(m.get("name"), names[m["authenticator"]]))
             row = {"name": m.get("name"), "authenticator": names[m["authenticator"]], "map_type": m.get("map_type")}
             for f in ("organization", "team", "role", "revoke", "order"):
                 v = m.get(f)

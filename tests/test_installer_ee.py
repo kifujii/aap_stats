@@ -1,4 +1,4 @@
-"""AAP がインストール時に作った実行環境（R12-11）と Demo のリソース（R12-12）を、移行先にもあるものとして扱うことの単体テスト。"""
+"""AAP がインストール時に作った実行環境（R12-11）、Demo のリソース（R12-12）、ローカル認証（R12-15）を、移行先にもあるものとして扱うことの単体テスト。"""
 
 import copy
 import csv
@@ -45,13 +45,13 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def sheet(self, rts, extra=None):
+    def sheet(self, rts, extra=None, decide=None):
         code, out, err = run_report("--format", "csv", "--lang", "ja", rts=rts)
         self.assertEqual(code, 0, err)
         rows = list(csv.DictReader(io.StringIO(out.lstrip("﻿"))))
         for r in rows:
             if r["判断のしかた"] == "人が判断":
-                r["判断"] = DECIDE.get(r["名前"], "移行しない")
+                r["判断"] = (DECIDE if decide is None else decide).get(r["名前"], "移行しない")
                 r["判断者"] = "山田"
         rows += extra or []
         path = os.path.join(self.tmp.name, "sheet.csv")
@@ -176,6 +176,52 @@ class TestDemoResources(Base):
                 i["organization"] = 1  # Default 組織にないものは、利用者が作ったもの
         _, rows = self.sheet(r)
         self.assertIn("Demo Inventory", {x["名前"] for x in rows})
+
+
+def local_routes():
+    """ローカル認証に、チーム org-team を与えるマッピング admins が付いている。"""
+    r = mod_routes()
+    key = [k for k in r if k.endswith("authenticator_maps/")][0]
+    r[key]["results"].append({"id": 2, "name": "admins", "authenticator": 1, "map_type": "team", "team": "org-team", "organization": "Org1", "triggers": {"always": {}}})
+    r[key]["count"] = 2
+    return r
+
+
+class TestLocalAuthenticator(Base):
+    def test_plan_warns_local_map(self):
+        sheet, rows = self.sheet(local_routes())
+        self.assertNotIn("Local Database Authenticator", {r["名前"] for r in rows})
+        code, out, _ = run("plan", "--decisions", sheet, "--format", "json", rts=local_routes())
+        data = json.loads(out)
+        self.assertEqual(code, 0, data["problems"])
+        self.assertNotIn("Local Database Authenticator", {r["name"] for r in data["resources"]})
+        self.assertTrue(any("マッピング「admins」は、ローカル認証" in p["message"] for p in data["problems"]), data["problems"])
+
+    def test_old_sheet_row_is_warning(self):
+        _, rows = self.sheet(local_routes())
+        row = {k: "" for k in rows[0]}
+        row.update({"リソースの種類": "Authentication Method", "ID": "1", "名前": "Local Database Authenticator", "判断のしかた": "人が判断", "判断": "移行", "判断者": "山田"})
+        sheet, _ = self.sheet(local_routes(), extra=[row])
+        code, out, _ = run("plan", "--decisions", sheet, "--format", "json", rts=local_routes())
+        data = json.loads(out)
+        self.assertEqual(code, 0, data["problems"])
+        self.assertTrue(any("判断シートで「移行」としているが、書き出さない" in p["message"] for p in data["problems"]))
+
+    @unittest.skipIf(yaml is None, "PyYAML がない")
+    def test_export_writes_local_maps_only(self):
+        for decide in (DECIDE, {k: v for k, v in DECIDE.items() if k != "corp-ldap"}):
+            with self.subTest(corp_ldap="corp-ldap" in decide):
+                rts = local_routes()
+                sheet, _ = self.sheet(rts, decide=decide)
+                outdir = os.path.join(self.tmp.name, f"out{len(decide)}")
+                code, stdout, err = run("export", "--decisions", sheet, "--output-dir", outdir, rts=rts)
+                self.assertEqual(code, 0, stdout + err)
+                auths = [a["name"] for a in unwrap(load(os.path.join(outdir, "16_authenticators.yml"))["aap_authenticators"])]
+                self.assertNotIn("Local Database Authenticator", auths)
+                maps = {m["name"]: m for m in unwrap(load(os.path.join(outdir, "17_authenticator_maps.yml"))["aap_authenticator_maps"])}
+                self.assertEqual(maps["admins"]["authenticator"], "Local Database Authenticator")
+                self.assertEqual("corp-ldap" in decide, "corp-ldap" in auths)
+                self.assertIn("移行先の「Local Database Authenticator」に付けて書き出す", stdout + err)
 
 
 if __name__ == "__main__":

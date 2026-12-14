@@ -289,6 +289,21 @@ def _build_authenticator(a, ctx, pre):
 # ============================================================ 認証のマッピング
 
 
+def local_authenticator_ids(ctx):
+    """ローカル認証（Local Database Authenticator）の ID（R12-15）。
+
+    AAP がインストール時に作り、移行先にも同じ名前のものがある。managed の印はない。
+    移行すると、移行先のローカル認証を移行元の設定で上書きする（無効にしていれば、移行先でもログインできなくなる）。
+    2.4 以前には、Gateway の Authentication Method がないため、空。
+    """
+    if ctx.client.layout.flavor != GATEWAY:
+        return set()
+    try:
+        return {a["id"] for a in fetch_authenticators(ctx) if (a.get("type") or "").endswith(".local")}
+    except PermissionDenied:
+        return set()
+
+
 def fetch_authenticator_maps(ctx):
     if ctx.client.layout.flavor == GATEWAY:
         return ctx.items("authenticator_maps")

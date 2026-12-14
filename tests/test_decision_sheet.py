@@ -54,11 +54,10 @@ class TestSheetRows(unittest.TestCase):
         self.assertEqual(self.item("job_template", "in-live-wf")["used_in_workflows"], ["live-wf"])
 
     def test_authenticators_are_human_without_suggestion(self):
-        local = self.item("authenticator", "Local Database Authenticator")
+        # ローカル認証は移行先にも最初からあるため、判断シートに出さない（R12-15）
+        self.assertNotIn(("authenticator", "Local Database Authenticator"), self.items)
         ldap = self.item("authenticator", "corp-ldap")
-        for a in (local, ldap):
-            self.assertEqual((a["decision_mode_code"], a["suggestion_code"]), ("human", "none"))
-        self.assertIn("ローカル認証", local["suggestion_reason"])
+        self.assertEqual((ldap["decision_mode_code"], ldap["suggestion_code"]), ("human", "none"))
         self.assertEqual(ldap["server_uri"], ["ldap://x"])
         self.assertEqual(ldap["map_count"], 1)
         self.assertNotIn("BIND_PASSWORD", json.dumps(ldap))
@@ -67,7 +66,7 @@ class TestSheetRows(unittest.TestCase):
         s = {r["resource_label"]: r for r in self.data["summary"]}
         jt = s["ジョブテンプレート"]
         self.assertEqual((jt["human"], jt["auto"], jt["decided"], jt["undecided"]), (7, 0, 0, 7))
-        self.assertEqual(s["Authentication Method"]["count"], 2)
+        self.assertEqual(s["Authentication Method"]["count"], 1)  # ローカル認証を除く
 
 
 class TestReadSheets(unittest.TestCase):
