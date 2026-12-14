@@ -257,6 +257,9 @@ ORG_KINDS = {
 def _check_after_modifications(plan, ctx):
     """修正したあとの状態で、移行先で作れない組み合わせを確かめる（R12-8-3）。"""
     res = plan.modifications
+    # 自動で直したもののうち、移行しないテンプレートのものは出さない（書き出しに表れないため）（R12-13）
+    res.applied = [m for m in res.applied if not (m.auto and (m.kind, m.id) not in plan.included)]
+    res.touched = {(m.kind, m.id) for m in res.applied}
     org_name = {o["id"]: o["name"] for o in ctx.items("organizations")}
     by = {kind: {x["id"]: x for x in ctx.items(plural)} for kind, plural in ORG_KINDS.items()}
     inc = plan.included

@@ -131,18 +131,40 @@ class TestPlan(Base):
         m = data["modifications"][0]
         self.assertEqual((m["before"], m["after"], m["change"], m["migrated"]), ("main-proj", "playbooks", "名前: main-proj → playbooks", True))
 
-    def test_project_org_change_needs_template_org(self):
-        # プロジェクトの組織だけを変えると、使っているテンプレートの組織と違うためエラー
+    def test_project_org_change_aligns_templates(self):
+        # プロジェクトの組織だけを変えると、使っている（移行する）テンプレートの組織も自動でそろえる（R12-13）
         p = self.mods("org1.csv", [["プロジェクト", "5", "main-proj", "組織", "OrgB", "組織の誤り", "山田"]])
         code, data, _ = self.plan(p)
+        self.assertEqual(code, 0, data["problems"])
+        auto = [m for m in data["modifications"] if m["kind"] == "job_template"]
+        self.assertTrue(auto)
+        for m in auto:
+            self.assertEqual((m["before"], m["after"], m["modified_by_person"], m["migrated"]), ("Org1", "OrgB", "aapstats（自動）", True))
+            self.assertIn("main-proj の組織に合わせた", m["modification_reason"])
+        self.assertIn("active", {m["name"] for m in auto})
+
+    def test_template_org_cannot_be_changed(self):
+        # テンプレートの組織は、プロジェクトの組織と違う値を書くとエラー（R12-14）
+        p = self.mods("org2.csv", [["プロジェクト", "5", "main-proj", "組織", "OrgB", "", "山田"], ["ジョブテンプレート", "10", "", "組織", "OrgC", "", "山田"]])
+        code, data, _ = self.plan(p)
         self.assertEqual(code, 3)
-        errors = [x for x in data["problems"] if x["level"] == "エラー" or x["level"] == "error"]
-        self.assertTrue(any("ジョブテンプレートの組織" in x["message"] and "main-proj" in x["message"] for x in errors), errors)
-        self.assertIn("OrgB", json.dumps(data["modifications"], ensure_ascii=False))
+        msg = [x["message"] for x in data["problems"] if x["level_code"] == "error"]
+        self.assertTrue(any("ジョブテンプレートの組織は直せません" in m and "main-proj の組織（OrgB）" in m for m in msg), msg)
+        self.assertNotIn("OrgC", {r["name"] for r in data["resources"] if r["kind"] == "organization"})
+
+    def test_url_and_image_cannot_be_changed(self):
+        # 移行先の値への置き換えは mapping.yml で行う（R12-14）
+        p = self.mods("map.csv", [["プロジェクト", "5", "main-proj", "URL", "https://gl.example/x.git", "", ""], ["実行環境", "7", "", "イメージ", "ee:2", "", ""]])
+        code, data, _ = self.plan(p)
+        self.assertEqual(code, 3)
+        msg = [x["message"] for x in data["problems"] if x["level_code"] == "error"]
+        self.assertEqual(sum("mapping.yml" in m for m in msg), 2, msg)
 
     def test_project_and_templates_org_change(self):
         rows = [["プロジェクト", "5", "main-proj", "組織", "OrgB", "組織の誤り", "山田"]]
+        # プロジェクトと同じ組織を書いた行は、受け付ける（何もしない。テンプレートの組織は自動でそろう）
         rows += [["ジョブテンプレート", str(i), "", "組織", "OrgB", "プロジェクトに合わせる", "山田"] for i in (10, 12, 13, 15)]
+        rows += [["ジョブテンプレート", "13", "", "名前", "disabled-2", "", "山田"]]
         code, data, err = self.plan(self.mods("org2.csv", rows))
         self.assertEqual(code, 0, json.dumps(data["problems"], ensure_ascii=False))
         orgs = {r["name"] for r in data["resources"] if r["kind"] == "organization"}
@@ -150,7 +172,7 @@ class TestPlan(Base):
         # インベントリの組織と違うものは警告
         self.assertTrue(any("インベントリ" in x["message"] and "inv" in x["message"] for x in data["problems"]))
         # 移行しないテンプレート（disabled-sched）を直したときは警告
-        self.assertTrue(any("移行しない" in x["message"] and x["name"] == "disabled-sched" for x in data["problems"]), data["problems"])
+        self.assertTrue(any("移行しない" in x["message"] and x["name"] == "disabled-2" for x in data["problems"]), data["problems"])
 
     def test_duplicate_name_in_same_org(self):
         p = self.mods("dup.csv", [["プロジェクト", "6", "old-proj", "名前", "main-proj", "", ""]])
@@ -182,7 +204,7 @@ class TestPlan(Base):
     def test_text_output_section(self):
         p = self.mods("txt.csv", [["チーム", "1", "ldap-team", "名前", "ops", "", "山田"], ["プロジェクト", "5", "", "組織", "OrgB", "", ""]])
         code, out, err = run("plan", self.sheet, [p], "--lang", "ja")
-        self.assertIn("■ 修正（2 件）。移行元にないため新しく作る組織: OrgB", out)
+        self.assertRegex(out, r"■ 修正（\d+ 件）。移行元にないため新しく作る組織: OrgB")
         # マッピングが指すチームは、直したあとの名前で比べる（移行しないチームの警告を出さない）
         self.assertNotIn("移行しないチーム「ldap-team」", out)
 
@@ -223,7 +245,7 @@ class TestExport(Base):
         self.assertIn("■ 当てた修正", out)
 
     def test_export_stops_on_modification_error(self):
-        p = self.mods("err.csv", [["プロジェクト", "5", "", "組織", "OrgB", "", ""]])
+        p = self.mods("err.csv", [["ジョブテンプレート", "10", "", "組織", "OrgB", "", ""]])  # プロジェクトの組織と違う
         outdir = os.path.join(self.tmp.name, "export-err")
         code, out, err = run("export", self.sheet, [p], "--output-dir", outdir)
         self.assertEqual(code, 3)
@@ -251,7 +273,7 @@ class TestAnnotate(Base):
         self.assertIn("ann.csv の 4 行目", row10["問題の内容"])
         self.assertEqual(row10["確認の結果"], "エラー")
         row11 = next(r for r in rows if r["ID"] == "11" and r["リソースの種類"] == "ジョブテンプレート")
-        self.assertIn("ジョブテンプレートの組織", row11["問題の内容"])
+        self.assertEqual(row11["修正の内容"], "組織: Org1 → OrgB")  # プロジェクトに合わせて自動で直した（R12-13）
         # 出した CSV を、もう一度判断シートとして読める（足した列は入れ替わる）
         code2, _, err2 = run("plan", out_csv, [p], "--annotate", out_csv + "2")
         with open(out_csv + "2", encoding="cp932") as f:
