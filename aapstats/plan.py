@@ -229,6 +229,7 @@ def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
     _check_teams(plan, ctx)
     _check_authenticator_maps(plan, ctx)
     _check_ambiguous_refs(plan, ctx)
+    _check_installer_like(plan, ctx)
     if plan.modifications is not None:
         _check_after_modifications(plan, ctx)
     return plan
@@ -243,6 +244,63 @@ def _apply_modifications(plan, ctx, paths):
     for p in problems + res.problems:
         m = p.mod
         plan.add(ERROR if p.level == "error" else WARNING, f"修正シート: {p.message}", m.kind if m else None, m.id if m else None, (m.resource_name or m.name) if m else None, m)
+
+
+# インストール時に作られたと思われるものを確かめる種類（R12-16）。組織は対象外（Default 組織は、お客様の設定を移す）
+INSTALLER_CHECK_KINDS = {
+    "team": "teams",
+    "credential_type": "credential_types",
+    "credential": "credentials",
+    "execution_environment": "execution_environments",
+    "project": "projects",
+    "inventory": "inventories",
+    "inventory_source": "inventory_sources",
+    "job_template": "job_templates",
+    "workflow_job_template": "workflow_job_templates",
+    "schedule": "schedules",
+}
+INSTALLER_WINDOW_MINUTES = 10
+
+
+def _check_installer_like(plan, ctx):
+    """移行するもののうち、AAP のインストール時に作られたと思われるものをエラーにする（R12-16）。
+
+    インストール時に作られるもの（R12-11、R12-12、R12-15）は名前や種類で外しているが、インストールのしかた
+    （Automation Hub を一緒に入れたかなど）や AAP のバージョンで、ほかにも作られることがある。それを移行すると、
+    移行先の同じ名前のものを上書きする。名前の一覧では知らないものを外せないため、作られた時刻で気づくようにする。
+    基準は、インストール時に作られる組み込みのもの（実行環境と認証情報の managed のもの）の作成日時。
+    認証情報タイプの組み込みのものは、アップグレードでも足されるため基準にしない。
+    """
+    from .output import parse_dt
+
+    base = [parse_dt(x.get("created")) for name in ("execution_environments", "credentials") for x in ctx.items(name) if x.get("managed")]
+    base = [t for t in base if t]
+    if not base:
+        return
+    window = INSTALLER_WINDOW_MINUTES * 60
+    for (kind, oid), inc in sorted(plan.included.items()):
+        plural = INSTALLER_CHECK_KINDS.get(kind)
+        if not plural:
+            continue
+        x = next((y for y in ctx.items(plural) if y.get("id") == oid), None)
+        if not x or x.get("managed"):
+            continue
+        t = parse_dt(x.get("created"))
+        if not t:
+            continue
+        gap = min(abs((t - b).total_seconds()) for b in base)
+        if gap > window:
+            continue
+        label = KIND_LABEL.get(kind, kind)
+        plan.add(
+            ERROR,
+            f"{label}「{x.get('name')}」は、AAP のインストール時に作られたと思われる（組み込みのリソースと {int(gap // 60)} 分の差で作られた）。"
+            f"移行先にも同じ名前の{label}があれば、移行すると上書きする。aapstats はこの{label}の扱いをまだ決めていないため、書き出さない。"
+            f"aapstats の開発者に知らせて、扱いを決めてください（移行先にもあるものとして外すか、移行するか）",
+            kind,
+            oid,
+            x.get("name"),
+        )
 
 
 ORG_KINDS = {
