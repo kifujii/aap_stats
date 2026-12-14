@@ -64,17 +64,20 @@ def _width(text):
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
-def _truncate(text, limit):
-    if _width(text) <= limit:
-        return text
-    out, w = [], 0
-    for c in text:
-        cw = 2 if unicodedata.east_asian_width(c) in "WF" else 1
-        if w + cw > limit - 1:
-            break
-        out.append(c)
-        w += cw
-    return "".join(out) + "…"
+def _wrap(text, limit):
+    """長い文字を、表示幅 limit ごとの行に折り返す（途中で切らない）。改行はそのまま行を分ける。"""
+    lines = []
+    for part in str(text).split("\n"):
+        cur, w = [], 0
+        for c in part:
+            cw = 2 if unicodedata.east_asian_width(c) in "WF" else 1
+            if cur and w + cw > limit:
+                lines.append("".join(cur))
+                cur, w = [], 0
+            cur.append(c)
+            w += cw
+        lines.append("".join(cur))
+    return lines or [""]
 
 
 def _pad(text, width, align_right=False):
@@ -138,7 +141,8 @@ class Renderer:
 
     def _table(self, rows, columns, title=None):
         headers = [self.header(c) for c in columns]
-        cells = [[_truncate(format_value(r.get(c), self.tz), MAX_CELL_WIDTH) for c in columns] for r in rows]
+        # 長い値は切らずに折り返す（エラーの理由などを全文読めるように）
+        cells = [[_wrap(format_value(r.get(c), self.tz), MAX_CELL_WIDTH) for c in columns] for r in rows]
         numeric = [all(isinstance(r.get(c), (int, float)) and not isinstance(r.get(c), bool) for r in rows if r.get(c) is not None) and any(r.get(c) is not None for r in rows) for c in columns]
 
         try:
@@ -154,13 +158,13 @@ class Renderer:
         if Console is not None:
             table = Table(title=title, title_justify="left", show_lines=False)
             for h, is_num in zip(headers, numeric):
-                table.add_column(h, justify="right" if is_num else "left", overflow="fold")
+                table.add_column(h, justify="right" if is_num else "left", overflow="fold", max_width=MAX_CELL_WIDTH)
             for row in cells:
-                table.add_row(*row)
+                table.add_row(*["\n".join(v) for v in row])
             Console(file=self.out, soft_wrap=False).print(table)
             return
 
-        widths = [max([_width(h)] + [_width(row[i]) for row in cells]) for i, h in enumerate(headers)]
+        widths = [max([_width(h)] + [_width(line) for row in cells for line in row[i]]) for i, h in enumerate(headers)]
         sep = "+" + "+".join("-" * (w + 2) for w in widths) + "+"
         lines = []
         if title:
@@ -169,7 +173,9 @@ class Renderer:
         lines.append("| " + " | ".join(_pad(h, w) for h, w in zip(headers, widths)) + " |")
         lines.append(sep.replace("-", "="))
         for row in cells:
-            lines.append("| " + " | ".join(_pad(v, w, n) for v, w, n in zip(row, widths, numeric)) + " |")
+            for k in range(max(len(v) for v in row) if row else 1):
+                vals = [v[k] if k < len(v) else "" for v in row]
+                lines.append("| " + " | ".join(_pad(v, w, n) for v, w, n in zip(vals, widths, numeric)) + " |")
         lines.append(sep)
         if not cells:
             lines.append("（該当なし）")
