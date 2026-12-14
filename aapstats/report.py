@@ -19,7 +19,7 @@
     認証情報タイプ … 認証情報（カスタムのタイプだけ）
     チーム         … ロールの対象。認証のマッピング（LDAP など）で使われているチームは移行対象
   組織から参照されているもの（Galaxy 認証情報、既定の実行環境）は移行対象とする。組織は移行する前提のため。
-  AAP の組み込みのリソース（managed）は判定しない。
+  AAP の組み込みのリソース（managed）と、AAP がインストール時に作った実行環境（R12-11）は判定しない。
 """
 
 import logging
@@ -29,6 +29,7 @@ from datetime import timedelta
 from .endpoints import CONTROLLER, GATEWAY
 from .errors import ApiError, PermissionDenied
 from .output import parse_dt
+from .resources import installer_ee_ids
 
 log = logging.getLogger("aapstats")
 
@@ -393,9 +394,10 @@ class Judge:
         for src in self.ctx.items("inventory_sources"):
             if src.get("execution_environment"):
                 refs[src["execution_environment"]].append((self.st("inventory", src.get("inventory")) or UNNEEDED, "インベントリソース", src["name"]))
+        installer = installer_ee_ids(self.ctx)
         for e in self.ctx.items("execution_environments"):
-            if e.get("managed"):
-                continue
+            if e.get("managed") or e["id"] in installer:
+                continue  # 移行先にも最初からある（R12-11）
             org = orgs.get(e.get("organization"))
             fb = sorted(set(fallback.get(e["id"], [])))
             fb_used_by = [f"{FALLBACK_KIND}: {n}" for n in fb]
@@ -427,8 +429,9 @@ class Judge:
         for src in self.ctx.items("inventory_sources"):
             if src.get("credential"):
                 refs[src["credential"]].append((self.st("inventory", src.get("inventory")) or UNNEEDED, "インベントリソース", src["name"]))
+        installer = installer_ee_ids(self.ctx)
         for e in self.ctx.items("execution_environments"):
-            if e.get("credential"):
+            if e.get("credential") and not e.get("managed") and e["id"] not in installer:
                 refs[e["credential"]].append((self.st("execution_environment", e["id"]) or MIGRATE, "実行環境", e["name"]))
         for cid in self.ctx.galaxy_credentials_usage():
             refs[cid].append((MIGRATE, "組織", "Galaxy 認証情報"))

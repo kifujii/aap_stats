@@ -34,6 +34,8 @@ from datetime import datetime, timezone
 
 from . import __version__
 from .errors import ApiError, PermissionDenied
+from .plan import installer_ee_message
+from .resources import installer_ee_ids
 from .resources_extra import sanitize
 from .yamlout import Unsafe, dumps
 
@@ -225,6 +227,8 @@ class Exporter:
         ):
             self.by_id[name] = {x["id"]: x for x in self.ctx.items(name)}
         self.all_cred_types = self._all_credential_types()
+        self.installer_ees = installer_ee_ids(self.ctx)
+        self.installer_org_refs = {}  # インストール時の実行環境を既定にしている組織（R12-11）
 
     # ------------------------------------------------------------ 共通
 
@@ -279,8 +283,11 @@ class Exporter:
             s = {"name": o["name"]}
             if o.get("default_environment"):
                 ee = self.name("execution_environments", o["default_environment"])
-                if ("execution_environment", o["default_environment"]) in self.inc:
+                # 移行先にも最初からある実行環境（組み込みと、インストール時のもの）は、名前のまま参照する
+                if ("execution_environment", o["default_environment"]) in self.inc or self.by_id["execution_environments"].get(o["default_environment"], {}).get("managed") or o["default_environment"] in self.installer_ees:
                     s["default_environment"] = ee
+                    if o["default_environment"] in self.installer_ees:
+                        self.installer_org_refs.setdefault(ee, []).append(f"組織 {o['name']} の既定")
             galaxy_url = (o.get("related") or {}).get("galaxy_credentials")
             if galaxy_url:
                 galaxy = [self.name("credentials", c["id"]) or c["name"] for c in self.get_list(galaxy_url) if ("credential", c["id"]) in self.inc or c.get("managed")]
@@ -779,6 +786,11 @@ class Exporter:
 
     def build(self):
         orgs, org_settings = self.organizations()
+        refs = {k: list(v) for k, v in self.plan.installer_ee_refs.items()}
+        for ee, users in self.installer_org_refs.items():
+            refs.setdefault(ee, []).extend(users)
+        for ee, users in sorted(refs.items()):
+            self.warn(installer_ee_message(ee, users))
         hosts, groups = self.hosts_and_groups()
         auths, maps = self.authenticators()
         data = {
