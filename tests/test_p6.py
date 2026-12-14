@@ -127,6 +127,9 @@ def routes():
             ]
         ),
         GW + "authenticator_maps/": page([{"id": 1, "authenticator": 2, "map_type": "team", "team": "ldap-team", "organization": "Org1"}]),
+        BASE + "role_definitions/": page([]),
+        BASE + "role_user_assignments/": page([]),
+        BASE + "users/": page([]),
         GW + "authenticators/": page(
             [
                 {"id": 1, "name": "Local Database Authenticator", "type": "ansible_base.authentication.authenticator_plugins.local", "enabled": True, "configuration": {}},

@@ -261,3 +261,49 @@ class TestInstallerLike(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRoleChecks(Base):
+    """カスタムロール（R12-17）とユーザーのロール（R12-18）は移行せず、plan で知らせる。"""
+
+    def routes(self):
+        r = mod_routes()
+        b = "/api/controller/v2/"
+        pg = lambda rows: {"count": len(rows), "next": None, "results": rows}  # noqa: E731
+        r[b + "role_definitions/"] = pg([{"id": 100, "name": "Custom Exec", "managed": False}])
+        r[b + "role_team_assignments/"]["results"].append(
+            {"team": 3, "role_definition": 100, "content_type": "awx.jobtemplate", "object_id": "10", "summary_fields": {"role_definition": {"name": "Custom Exec"}, "content_object": {"name": "active"}}}
+        )
+        r[b + "users/"] = pg([{"id": 50, "username": "alice", "is_superuser": False}, {"id": 51, "username": "root", "is_superuser": True}])
+
+        def ua(user, name, oid, obj):
+            return {"user": user, "content_type": "awx.jobtemplate", "object_id": str(oid), "summary_fields": {"user": {"username": name}, "role_definition": {"name": "JobTemplate Execute"}, "content_object": {"name": obj}}}
+
+        r[b + "role_user_assignments/"] = pg([ua(50, "alice", 10, "active"), ua(51, "root", 10, "active"), ua(50, "alice", 16, "never")])
+        return r
+
+    def plan(self, *extra):
+        rts = self.routes()
+        sheet, _ = self.sheet(rts)
+        code, out, _ = run("plan", "--decisions", sheet, "--format", "json", *extra, rts=rts)
+        return code, json.loads(out)["problems"]
+
+    def test_custom_role_is_error(self):
+        code, problems = self.plan()
+        self.assertEqual(code, 3)
+        errs = [p for p in problems if "カスタムロール" in p["message"]]
+        self.assertEqual([(p["level_code"], p["name"]) for p in errs], [("error", "org-team")])
+        self.assertIn("Custom Exec: active", errs[0]["message"])
+
+    def test_allow_custom_roles_makes_warning(self):
+        code, problems = self.plan("--allow-custom-roles")
+        self.assertEqual(code, 0, problems)
+        self.assertEqual([p["level_code"] for p in problems if "カスタムロール" in p["message"]], ["warning"])
+
+    def test_user_roles_warn(self):
+        _, problems = self.plan("--allow-custom-roles")
+        warns = [p for p in problems if "ユーザーに直接付けたロール" in p["message"]]
+        # 移行する active のものだけ。システム管理者（root）と、移行しない never のものは出さない
+        self.assertEqual([(p["level_code"], p["name"]) for p in warns], [("warning", "active")])
+        self.assertIn("alice（JobTemplate Execute）", warns[0]["message"])
+        self.assertNotIn("root", warns[0]["message"])
