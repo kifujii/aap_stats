@@ -123,6 +123,7 @@ class Modification:
     current: Optional[str] = None  # ひな形の「今の値」（ひな形から作ったときだけ）
     before: Optional[str] = None  # 当てる前の値（表示用）
     resource_name: Optional[str] = None  # 当てたあとのリソースの名前
+    auto: bool = False  # 修正シートにはなく、aapstats が自動で直したもの（R12-13）
 
     @property
     def where(self):
@@ -352,11 +353,51 @@ def apply(ctx, mods) -> Result:
         res.applied.append(m)
         res.touched.add((m.kind, m.id))
 
+    _align_job_template_orgs(res, by_id)
     for m in res.applied:  # 名前を直したリソースは、どの行も直したあとの名前で示す
         m.resource_name = by_id[m.kind][m.id].get("name")
     if res.applied:
         _refresh_summary_names(ctx, by_id, plural_of)
     return res
+
+
+AUTO_BY = "aapstats（自動）"
+
+
+def _align_job_template_orgs(res, by_id):
+    """プロジェクトの組織や、テンプレートのプロジェクトを直したとき、ジョブテンプレートの組織をプロジェクトの組織にそろえる（R12-13）。
+
+    AAP は、ジョブテンプレートを保存するたびに、テンプレートの組織をプロジェクトの組織で上書きする（移行先の AAP 2.6 で確認）。
+    移行先のモジュールは、プロジェクトをテンプレートの組織の中で探すため、そろえないとテンプレートを作れない。
+    テンプレートの組織を修正シートで直したときは、人の指定を優先し、自動では変えない（違えば plan がエラーにする）。
+    """
+    moved_projects = {m.id for m in res.applied if m.kind == "project" and m.field == "organization"}
+    explicit = {m.id for m in res.applied if m.kind == "job_template" and m.field == "organization"}
+    project_changed = {m.id for m in res.applied if m.kind == "job_template" and m.field == "project"}
+    org_name = lambda oid: (by_id["organization"].get(oid) or {}).get("name")  # noqa: E731
+    for tid, t in sorted(by_id["job_template"].items()):
+        pid = t.get("project")
+        if tid in explicit or not pid or (pid not in moved_projects and tid not in project_changed):
+            continue
+        p = by_id["project"].get(pid) or {}
+        if p.get("organization") is None or p.get("organization") == t.get("organization"):
+            continue
+        m = Modification(
+            "job_template",
+            tid,
+            t.get("name"),
+            "組織",
+            "organization",
+            org_name(p["organization"]),
+            reason=f"使うプロジェクト {p.get('name')} の組織に合わせた（AAP では、テンプレートの組織はプロジェクトの組織になる）",
+            modified_by=AUTO_BY,
+            before=org_name(t.get("organization")),
+            resource_name=t.get("name"),
+            auto=True,
+        )
+        t["organization"] = p["organization"]
+        res.applied.append(m)
+        res.touched.add(("job_template", tid))
 
 
 def _refresh_summary_names(ctx, by_id, plural_of):
