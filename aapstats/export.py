@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 from . import __version__
 from .errors import ApiError, PermissionDenied
-from .plan import installer_ee_message
+from .plan import installer_message
 from .resources import installer_ee_ids
 from .resources_extra import sanitize
 from .yamlout import Unsafe, dumps
@@ -786,11 +786,11 @@ class Exporter:
 
     def build(self):
         orgs, org_settings = self.organizations()
-        refs = {k: list(v) for k, v in self.plan.installer_ee_refs.items()}
+        refs = {(kind, name): list(users) for (kind, _, name), users in self.plan.installer_refs.items()}
         for ee, users in self.installer_org_refs.items():
-            refs.setdefault(ee, []).extend(users)
-        for ee, users in sorted(refs.items()):
-            self.warn(installer_ee_message(ee, users))
+            refs.setdefault(("execution_environment", ee), []).extend(users)
+        for (kind, name), users in sorted(refs.items()):
+            self.warn(installer_message(kind, name, users))
         hosts, groups = self.hosts_and_groups()
         auths, maps = self.authenticators()
         data = {

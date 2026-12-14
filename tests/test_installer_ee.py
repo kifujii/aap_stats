@@ -1,5 +1,6 @@
-"""AAP がインストール時に作った実行環境を、移行先にもあるものとして扱う（R12-11）の単体テスト。"""
+"""AAP がインストール時に作った実行環境（R12-11）と Demo のリソース（R12-12）を、移行先にもあるものとして扱うことの単体テスト。"""
 
+import copy
 import csv
 import io
 import json
@@ -39,7 +40,7 @@ def routes(org_default=None):
     return r
 
 
-class TestInstallerEe(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -57,6 +58,8 @@ class TestInstallerEe(unittest.TestCase):
         write_sheet(path, rows)
         return path, rows
 
+
+class TestInstallerEe(Base):
     def test_report_does_not_list_installer_ees(self):
         _, rows = self.sheet(routes())
         names = {r["名前"] for r in rows if r["リソースの種類"] == "実行環境"}
@@ -105,6 +108,74 @@ class TestInstallerEe(unittest.TestCase):
         self.assertIn("組織 Org1 の既定", stdout + err)
         mapping = load(os.path.join(outdir, "mapping_values.yml"))
         self.assertNotIn("ee-supported-rhel8", mapping["execution_environment_images"])
+
+
+def demo_routes():
+    """Default 組織に Demo Job Template と Demo Inventory があり、移行する active が Demo Inventory を使う。"""
+    r = mod_routes()
+    base = [k for k in r if k.endswith("organizations/")][0][: -len("organizations/")]
+    r[base + "organizations/"]["results"].append({"id": 2, "name": "Default"})
+    r[base + "inventories/"]["results"].append({"id": 50, "name": "Demo Inventory", "organization": 2, "kind": "", "total_hosts": 1})
+    jts = r[base + "job_templates/"]["results"]
+    active = next(t for t in jts if t["name"] == "active")
+    demo = copy.deepcopy(active)
+    demo.update({"id": 60, "name": "Demo Job Template", "organization": 2, "inventory": 50})
+    jts.append(demo)
+    active["inventory"] = 50
+    return r
+
+
+class TestDemoResources(Base):
+    def test_report_does_not_list_demo(self):
+        _, rows = self.sheet(demo_routes())
+        names = {r["名前"] for r in rows}
+        self.assertNotIn("Demo Job Template", names)
+        self.assertNotIn("Demo Inventory", names)
+
+    def test_plan_warns_and_excludes(self):
+        sheet, _ = self.sheet(demo_routes())
+        code, out, _ = run("plan", "--decisions", sheet, "--format", "json", rts=demo_routes())
+        data = json.loads(out)
+        self.assertEqual(code, 0, data["problems"])
+        self.assertNotIn(("inventory", "Demo Inventory"), {(r["kind"], r["name"]) for r in data["resources"]})
+        warn = [p["message"] for p in data["problems"] if "Demo Inventory" in p["message"]]
+        self.assertEqual(len(warn), 1)
+        self.assertIn("active", warn[0])
+        self.assertIn("別の名前のインベントリを作って", warn[0])
+
+    def test_old_sheet_row_is_warning(self):
+        _, rows = self.sheet(demo_routes())
+        row = {k: "" for k in rows[0]}
+        row.update({"リソースの種類": "ジョブテンプレート", "ID": "60", "名前": "Demo Job Template", "判断のしかた": "人が判断", "判断": "移行", "判断者": "山田"})
+        sheet, _ = self.sheet(demo_routes(), extra=[row])
+        code, out, _ = run("plan", "--decisions", sheet, "--format", "json", rts=demo_routes())
+        data = json.loads(out)
+        self.assertEqual(code, 0, data["problems"])
+        self.assertNotIn("Demo Job Template", {r["name"] for r in data["resources"]})
+        self.assertTrue(any("判断シートで「移行」としているが、書き出さない" in p["message"] for p in data["problems"]))
+
+    @unittest.skipIf(yaml is None, "PyYAML がない")
+    def test_export_keeps_reference_by_name(self):
+        rts = demo_routes()
+        sheet, _ = self.sheet(rts)
+        outdir = os.path.join(self.tmp.name, "out")
+        code, stdout, err = run("export", "--decisions", sheet, "--output-dir", outdir, rts=rts)
+        self.assertEqual(code, 0, stdout + err)
+        invs = [i["name"] for i in unwrap(load(os.path.join(outdir, "08_inventories.yml"))["aap_inventories"])]
+        self.assertNotIn("Demo Inventory", invs)
+        jts = {t["name"]: t for t in unwrap(load(os.path.join(outdir, "12_job_templates.yml"))["aap_job_templates"])}
+        self.assertEqual(jts["active"]["inventory"], "Demo Inventory")
+        self.assertNotIn("Demo Job Template", jts)
+        self.assertIn("移行先の「Demo Inventory」を使う", stdout + err)
+
+    def test_same_name_in_other_org_is_not_demo(self):
+        r = demo_routes()
+        base = [k for k in r if k.endswith("inventories/")][0][: -len("inventories/")]
+        for i in r[base + "inventories/"]["results"]:
+            if i["id"] == 50:
+                i["organization"] = 1  # Default 組織にないものは、利用者が作ったもの
+        _, rows = self.sheet(r)
+        self.assertIn("Demo Inventory", {x["名前"] for x in rows})
 
 
 if __name__ == "__main__":

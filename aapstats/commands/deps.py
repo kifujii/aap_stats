@@ -24,7 +24,7 @@
 import logging
 
 from ..errors import ConfigError
-from ..resources import Context, _sf, installer_ee_ids
+from ..resources import Context, _sf, installer_ee_ids, installer_keys
 
 log = logging.getLogger("aapstats")
 
@@ -69,6 +69,9 @@ PREFETCH = [
 ]
 
 
+INSTALLER_NOTE = "インストール時のもの（移行先にもある）"
+
+
 class Graph:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -83,6 +86,7 @@ class Graph:
         for src in ctx.items("inventory_sources"):
             self.sources_by_inventory.setdefault(src.get("inventory"), []).append(src)
         self.installer_ees = installer_ee_ids(ctx)  # AAP がインストール時に作った実行環境（R12-11）
+        self.installer = installer_keys(ctx)  # 上の実行環境と Demo のリソース（R12-12）
         self.flat = {}  # (kind, id) → {"kind", "id", "name", "required_by": set()}
         self.expanded = set()  # ツリーで中身を展開済みの (kind, id)
         self.root = None
@@ -139,6 +143,8 @@ class Graph:
         c = self.by_id["credentials"].get(cid)
         if not c:
             return self.missing("credential", cid, parent)
+        if ("credential", cid) in self.installer:
+            return self.node("credential", cid, c["name"], parent, note=INSTALLER_NOTE)  # 移行先にもある。中身はたどらない（R12-12）
         label = f"{c['name']}"
         children = []
         ctype = c.get("credential_type")
@@ -153,7 +159,7 @@ class Graph:
             return self.missing("execution_environment", eid, parent)
         if e.get("managed") or eid in self.installer_ees:
             # 移行先にも最初からある。レジストリの認証情報も移行先のものを使うため、たどらない
-            note = "組み込み" if e.get("managed") else "インストール時のもの（移行先にもある）"
+            note = "組み込み" if e.get("managed") else INSTALLER_NOTE
             return self.node("execution_environment", eid, e["name"], parent, note=note)
         children = [self.credential(e["credential"], e["name"])] if e.get("credential") else []
         note = e.get("image")
@@ -165,6 +171,8 @@ class Graph:
         p = self.by_id["projects"].get(pid)
         if not p:
             return self.missing("project", pid, parent)
+        if ("project", pid) in self.installer:
+            return self.node("project", pid, p["name"], parent, note=INSTALLER_NOTE)  # 移行先にもある。中身はたどらない（R12-12）
         children = []
         if p.get("credential"):
             children.append(self.credential(p["credential"], p["name"]))
@@ -192,6 +200,8 @@ class Graph:
         i = self.by_id["inventories"].get(iid)
         if not i:
             return self.missing("inventory", iid, parent)
+        if ("inventory", iid) in self.installer:
+            return self.node("inventory", iid, i["name"], parent, note=INSTALLER_NOTE)  # 移行先にもある。中身はたどらない（R12-12）
         children = [self.inventory_source(s, i["name"]) for s in self.sources_by_inventory.get(iid, []) if s["id"] != skip_source]
         kind = i.get("kind") or "normal"
         note = f"{kind}、ホスト {i.get('total_hosts', 0)} 台"
@@ -203,6 +213,8 @@ class Graph:
         t = self.by_id["job_templates"].get(tid)
         if not t:
             return self.missing("job_template", tid, parent)
+        if ("job_template", tid) in self.installer:
+            return self.node("job_template", tid, t["name"], parent, note=INSTALLER_NOTE)  # 移行先にもある。中身はたどらない（R12-12）
         name = t["name"]
         children = []
         if t.get("organization"):

@@ -22,7 +22,7 @@ from .commands.deps import Graph
 from .decisions import AUTO, HOLD, MIGRATE, SKIP, Sheet
 from .report import PREFETCH as REPORT_PREFETCH
 from .report import TYPE_LABEL, Judge
-from .resources import Context, installer_ee_ids
+from .resources import Context, installer_keys
 
 log = logging.getLogger("aapstats")
 
@@ -83,8 +83,8 @@ class Plan:
     graph: Optional[Graph] = None
     modifications: Optional[object] = None
     select_by: str = "each"
-    # 移行するものが使う、AAP がインストール時に作った実行環境（R12-11）。名前 → 使っているもの
-    installer_ee_refs: Dict[str, List[str]] = field(default_factory=dict)
+    # 移行するものが使う、AAP がインストール時に作ったもの（R12-11、R12-12）。(種類, ID, 名前) → 使っているもの
+    installer_refs: Dict[Tuple[str, int, str], List[str]] = field(default_factory=dict)
 
     @property
     def errors(self):
@@ -124,12 +124,13 @@ def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
     by_key = {(i["resource_type"], i["id"]): i for i in items}
 
     # --- 判断シートの行と AAP のリソースを突き合わせる
+    installer = installer_keys(ctx)
     for key, e in sheet.entries.items():
         item = by_key.get(key)
-        if item is None and key[0] == "execution_environment" and key[1] in installer_ee_ids(ctx):
-            # 前のバージョンの判断シートには行がある。移行先にもあるので書き出さない（R12-11）
+        if item is None and key in installer:
+            # 前のバージョンの判断シートには行がある。移行先にもあるので書き出さない（R12-11、R12-12）
             if e.decision == MIGRATE:
-                plan.add(WARNING, f"{INSTALLER_EE_NOTE}。判断シートで「移行」としているが、書き出さない", e.resource_type, e.id, e.name, e)
+                plan.add(WARNING, f"{INSTALLER_NOTE}。判断シートで「移行」としているが、書き出さない", e.resource_type, e.id, e.name, e)
             continue
         if item is None:
             plan.add(ERROR, "判断シートにあるが、AAP に見つからない（削除された可能性がある）", e.resource_type, e.id, e.name, e)
@@ -180,17 +181,16 @@ def compute(client, sheet: Sheet, unused_days=90, modifications=None) -> Plan:
     managed = _managed_keys(ctx)
     for (kind, oid), f in g.flat.items():
         if (kind, oid) in managed:
-            if kind == "execution_environment" and oid in g.installer_ees and f["required_by"]:
-                plan.installer_ee_refs[f["name"]] = sorted(f["required_by"])
+            if (kind, oid) in g.installer and f["required_by"]:
+                plan.installer_refs[(kind, oid, f["name"])] = sorted(f["required_by"])
             continue  # 組み込みのリソースは移行先にも最初からある
         if str(f.get("name", "")).startswith("（ID "):
             parents = "、".join(sorted(f["required_by"])) or "不明"
             plan.add(ERROR, f"移行する {parents} が使っているが、AAP に見つからない（削除済みか、権限がない）", kind, oid, None)
             continue
         plan.included[(kind, oid)] = Included(kind, oid, f["name"], required_by=set(f["required_by"]))
-    for ee_name, users in sorted(plan.installer_ee_refs.items()):
-        ee_id = next(i for i in g.installer_ees if g.by_id["execution_environments"][i]["name"] == ee_name)
-        plan.add(WARNING, installer_ee_message(ee_name, users), "execution_environment", ee_id, ee_name)
+    for (kind, oid, name), users in sorted(plan.installer_refs.items()):
+        plan.add(WARNING, installer_message(kind, name, users), kind, oid, name)
     for (rtype, oid), e in human_included.items():
         inc = plan.included.get((rtype, oid))
         item = by_key[(rtype, oid)]
@@ -355,16 +355,21 @@ def _check_after_modifications(plan, ctx):
                 )
 
 
-INSTALLER_EE_NOTE = "AAP がインストール時に作った実行環境で、移行先の AAP にも同じ名前のものがある"
+INSTALLER_NOTE = "AAP がインストール時に作ったもので、移行先の AAP にも同じ名前のものがある"
 
 
-def installer_ee_message(name, users):
-    return f"実行環境「{name}」は、{INSTALLER_EE_NOTE}ため、書き出さない。これを使う {'、'.join(users)} は、移行先の同じ名前の実行環境（移行先の AAP のイメージ）を使う"
+def installer_message(kind, name, users):
+    """移行するものが、AAP がインストール時に作ったものを使うときの警告（R12-11、R12-12）。"""
+    label = KIND_LABEL.get(kind, kind)
+    head = f"{label}「{name}」は、{INSTALLER_NOTE}ため、書き出さない。これを使う {'、'.join(users)} は、"
+    if kind == "execution_environment":
+        return head + "移行先の同じ名前の実行環境（移行先の AAP のイメージ）を使う"
+    return head + f"移行先の「{name}」を使う。移行元で「{name}」の中身を変えて使っていたときは、移行先の「{name}」も同じように直すか、別の名前の{label}を作って使うように直してから移行する"
 
 
 def _managed_keys(ctx):
-    """移行先にも最初からあるリソース。組み込みのもの（managed）と、AAP がインストール時に作った実行環境（R12-11）。"""
-    keys = {("execution_environment", i) for i in installer_ee_ids(ctx)}
+    """移行先にも最初からあるリソース。組み込みのもの（managed）と、AAP がインストール時に作ったもの（R12-11、R12-12）。"""
+    keys = set(installer_keys(ctx))
     for name, kind in (("execution_environments", "execution_environment"), ("credentials", "credential")):
         for x in ctx.items(name):
             if x.get("managed"):
@@ -423,11 +428,11 @@ def _check_ambiguous_refs(plan, ctx):
     inc = plan.included
     org_name = {o["id"]: o["name"] for o in ctx.items("organizations")}
     by = {k: {x["id"]: x for x in ctx.items(p)} for k, p in REF_PLURAL.items()}
-    installer = installer_ee_ids(ctx)
+    installer = installer_keys(ctx)
     pool = {}  # (参照先の種類, 名前) → [ID]
     for kind, objs in by.items():
         for oid, x in objs.items():
-            if (kind, oid) in inc or x.get("managed") or (kind == "execution_environment" and oid in installer):
+            if (kind, oid) in inc or x.get("managed") or (kind, oid) in installer:
                 pool.setdefault((kind, x.get("name")), []).append(oid)
     for src_kind, refs in GLOBAL_REFS.items():
         for src in ctx.items(SRC_PLURAL[src_kind]):
@@ -450,7 +455,7 @@ def _check_ambiguous_refs(plan, ctx):
                     orgs = []
                     for i in same:
                         x = by[ref_kind][i]
-                        builtin = x.get("managed") or (ref_kind == "execution_environment" and i in installer)
+                        builtin = x.get("managed") or (ref_kind, i) in installer
                         orgs.append("組み込み" if builtin else (org_name.get(x.get("organization")) or "組織なし"))
                     label = KIND_LABEL.get(ref_kind, ref_kind)
                     plan.add(

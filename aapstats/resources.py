@@ -165,6 +165,36 @@ def installer_ee_ids(ctx):
     return ids
 
 
+
+# AAP がインストール時に Default 組織に作るサンプル（R12-12）。種類 → (一覧の名前, 名前)
+DEMO_RESOURCES = {
+    "job_template": ("job_templates", "Demo Job Template"),
+    "project": ("projects", "Demo Project"),
+    "inventory": ("inventories", "Demo Inventory"),
+    "credential": ("credentials", "Demo Credential"),
+}
+
+
+def demo_keys(ctx):
+    """AAP がインストール時に作った Demo のリソースの (種類, ID)（R12-12）。
+
+    移行先の AAP もインストール時に、Default 組織に同じ名前で作る。移行すると、移行先のものを移行元の値で上書きする。
+    見分け方: 上の名前で、Default 組織にあるもの（Demo Credential のように組織に属さないものを含む）。
+    """
+    default = {o["id"] for o in ctx.items("organizations") if o.get("name") == "Default"}
+    keys = set()
+    for kind, (plural, name) in DEMO_RESOURCES.items():
+        for x in ctx.items(plural):
+            if x.get("name") == name and (x.get("organization") is None or x.get("organization") in default):
+                keys.add((kind, x["id"]))
+    return keys
+
+
+def installer_keys(ctx):
+    """AAP がインストール時に作り、移行先にも同じ名前のものがあるリソースの (種類, ID)（R12-11、R12-12）。組み込み（managed）は含まない。"""
+    return {("execution_environment", i) for i in installer_ee_ids(ctx)} | demo_keys(ctx)
+
+
 @dataclass
 class ResourceSpec:
     name: str
