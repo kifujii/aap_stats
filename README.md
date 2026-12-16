@@ -1786,11 +1786,13 @@ ansible-playbook playbooks/apply.yml -e aap_env=target --ask-vault-pass
 
 ```
 # AAP のプロジェクトが使うリポジトリと、指定したリポジトリを書き出す
-python3 -m aapstats --profile source gitlab-export --aap-export export/ --project docs/onboarding --output-dir gitlab/
+python3 -m aapstats --profile source gitlab-export --aap-export export/ --project platform/ci-templates --project docs/onboarding --output-dir gitlab/
 
 # すべてのプロジェクトを書き出す
 python3 -m aapstats --profile source gitlab-export --all --output-dir gitlab/
 ```
+
+> **注意: 共通の CI のリポジトリ（`platform/ci-templates`）は、`--project` で必ず指定してください。** AAP から使われないため、`--aap-export` だけでは書き出されません。移行先の gitlab-config は、このリポジトリが移行先の GitLab にあるものとして lint の設定を置くので、書き出し忘れると途中で止まります。リポジトリの場所は、gitlab-config の `settings.yml` の `gitlab_ci_templates_project` と同じにします（既定は `platform/ci-templates`）。`--all` のときは指定しなくても含まれます。
 
 <details>
 <summary>結果の例</summary>

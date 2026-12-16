@@ -203,22 +203,26 @@ echo $?
 
 ### B-4. GitLab の定義とプロジェクトを書き出す
 
-AAP が使うリポジトリは、`--aap-export export/` を付けると自動で対象になります。AAP から使われないプロジェクト（資料など）も移すときは、事前に決めた一覧のプロジェクトを `--project` で 1 つずつ指定します。
+AAP が使うリポジトリは、`--aap-export export/` を付けると自動で対象になります。AAP から使われないプロジェクトは、`--project` で 1 つずつ指定します。
 
-AAP が使うリポジトリだけを移すとき:
+> **注意: 共通の CI のリポジトリ（`platform/ci-templates`）は、必ず `--project` で指定してください。**
+> このリポジトリは AAP から使われないため、`--aap-export` だけでは書き出されません。gitlab-config（C-3）は、移行先の GitLab にこのリポジトリがあるものとして lint の設定を置くので、書き出し忘れると C-3 が「共通のリポジトリを調べる」のところで止まります。リポジトリの場所は、移行先の `gitlab-config/env/target/settings.yml` の `gitlab_ci_templates_project` と同じにします（既定は `platform/ci-templates`）。移行元にこのリポジトリがないときは、C-3 の前に、移行先の GitLab に同じ場所でリポジトリを作ります。
 
-```
-python3 -m aapstats --profile source gitlab-export --aap-export export/ --output-dir gitlab/
-```
-
-ほかのプロジェクトも移すとき（`--project` を移すプロジェクトの数だけ並べる）:
+AAP が使うリポジトリと、共通の CI のリポジトリを移すとき:
 
 ```
 python3 -m aapstats --profile source gitlab-export --aap-export export/ \
-    --project docs/onboarding --project platform/ci-templates --output-dir gitlab/
+    --project platform/ci-templates --output-dir gitlab/
 ```
 
-期待する結果: 画面の「プロジェクト」の表で、すべてのプロジェクトの `export` と `bundle` が「成功（… バイト…）」。
+ほかのプロジェクト（資料など）も移すとき（事前に決めた一覧のプロジェクトの数だけ `--project` を並べる）:
+
+```
+python3 -m aapstats --profile source gitlab-export --aap-export export/ \
+    --project platform/ci-templates --project docs/onboarding --output-dir gitlab/
+```
+
+期待する結果: 画面の「プロジェクト」の表に `platform/ci-templates` があり、すべてのプロジェクトの `export` と `bundle` が「成功（… バイト…）」。`platform/ci-templates` がないときは、`rm -rf gitlab/` で消してから、`--project platform/ci-templates` を付けて実行し直します。
 
 「確かめてほしいこと」に出たものは、次のとおり対応します。
 
@@ -595,6 +599,7 @@ aap-config のリポジトリは、移行先の GitLab に残します。移行�
 | B-2 の plan で「AAP のインストール時に作られたと思われる」というエラーが出た | 移行するものの中に、AAP をインストールしたときに作られ、aapstats がまだ扱いを決めていないものがある。移行すると、移行先にある同じ名前のものを上書きするおそれがある。作業を止め、エラーの行に出た種類と名前を、移行の責任者に伝える。移行の責任者が aapstats の開発者と扱いを決め、aapstats を直したあとで、B-2 からやり直す |
 | B-2 の plan で「カスタムロール（組み込みでないロールの定義）を使っている」というエラーが出た | 移行するチームのロールに、お客様が作ったロールを使っている。aapstats はこのロールを移行しない。移行先の AAP の画面で、同じ名前と同じ権限のロールを作る。作ったら、B-2 の plan と B-3 の export に `--allow-custom-roles` を付けて、やり直す |
 | C-1 の `sha256sum -c` で `FAILED` と出た | 運ぶ途中で `bundle.tar.gz` が壊れたか、コピーが途中で切れた。展開せずに、移行元の作業サーバーにある `bundle.tar.gz` と `bundle.tar.gz.sha256` を、もう一度コピーして運び直す |
+| C-3 で、「共通のリポジトリを調べる」のところで止まった（`404`） | 移行先の GitLab に、共通の CI のリポジトリ（`settings.yml` の `gitlab_ci_templates_project`）がない。B-4 で `--project platform/ci-templates` を付け忘れた。移行元の作業サーバーで B-4 から B-7 をやり直して運び直すか、移行先の GitLab に同じ場所でリポジトリを作る。そのあと、C-3 の `ansible-playbook` のコマンドをもう一度実行する（すでに作ったものは作り直さない） |
 | C-3 で、インポートのやり直しを繰り返したあと、失敗して止まった | GitLab 全体の設定が行き渡らなかった（やり直しは既定で 10 回まで）。数分待ってから、C-3 の `ansible-playbook` のコマンドをもう一度実行する |
 | C-4 で「すでにあるため取り込まない」になった | 移行先に同じパスのプロジェクトがすでにある。移行先の GitLab の画面でそのプロジェクトを開き、作成日時と中身を確かめる。準備のときに流してできたものだと確かめられたときだけ、「Settings」→「General」→「Advanced」→「Delete project」で削除し、C-3 をもう一度実行する。移行先で以前から使われているプロジェクトだったときは、削除せず、作業を止めて関係者に相談する |
 | C-4 で「git bundle でコードだけを移した」になった | ログの「インポートの結果」に理由が出る。Merge Request などを移す必要があるなら、関係者と相談する |
