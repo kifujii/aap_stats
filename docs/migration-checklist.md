@@ -44,7 +44,7 @@ AAP と GitLab を、移行元から移行先へ移すときの作業を、時�
 - [ ] 書き出しと組み立てを一度試す（手順書の A-4。`export`、`gitlab-export`、`bundle`）
   - `export` で、組織に属さない認証情報があると警告が出ます。移行先での持ち主を決めておきます。
   - `gitlab-export` の「確かめてほしいこと」に、公開メールアドレスが空のユーザーや、エクスポートに失敗したプロジェクトが出ていないかを確かめます。
-  - `gitlab-export` に、共通の CI のリポジトリ（`platform/ci-templates`）を `--project` で指定し、書き出したプロジェクトに入っていることを確かめます。AAP から使われないため、指定しないと書き出されず、移行先の gitlab-config が途中で止まります。
+  - `gitlab-export` に、共通の CI のリポジトリ（lint と CI の定義をまとめて置くリポジトリ。名前はお客様の環境で決まる。例: `platform/ci-templates`）を `--project` で指定し、書き出したプロジェクトに入っていることを確かめます。AAP から使われないため、指定しないと書き出されず、移行先の gitlab-config が途中で止まります。移行先の gitlab-config の `settings.yml` の `gitlab_ci_templates_project` にも、同じパスを書きます（手順書の C-2）。
   - `bundle` の「移行先で確かめること・書き込むこと」を、移行先の担当者と確かめておきます。
   - 試しで組み立てたものは、移行先に流しません。gitlab-config は、移行先にすでにあるプロジェクトを取り込み直さないためです。
 
