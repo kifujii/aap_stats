@@ -294,6 +294,18 @@ def build(export_dir, gitlab_dir, out_dir, env, target_gitlab=None, target_aap=N
         if not target_gitlab:
             todo.append(f"gitlab-config/env/{env}/connection.yml と aap-config/env/{env}/mapping.yml: 移行先の GitLab の URL を書く（--target-gitlab-url を付けて作り直してもよい）")
         todo.append(f"gitlab-config/env/{env}/settings.yml: gitlab_runner_available（Runner があるか）と gitlab_notice_contact（ユーザーへの案内に書く問い合わせ先）を確かめる")
+        # 共通の CI のリポジトリ（R20）。gitlab-config は作らないため、書き出したプロジェクトにあるかを確かめる
+        ci_project = next((ln.split(":", 1)[1].strip() for ln in settings.splitlines() if ln.startswith("gitlab_ci_templates_project:")), "")
+        exported = {x.get("path") for x in read_list(os.path.join(gitlab_dir, "gitlab_projects.yml"), "gitlab_projects") if isinstance(x, dict)}
+        todo.append(
+            f"gitlab-config/env/{env}/settings.yml: 共通の CI のリポジトリのパス（gitlab_ci_templates_project）と、"
+            "lint のジョブの値（gitlab_ci_lint_image、gitlab_ci_lint_fetch、gitlab_ci_lint_rules、gitlab_ci_lint_jobs）を、お客様の環境に合わせる"
+        )
+        if ci_project and ci_project not in exported:
+            todo.append(
+                f"gitlab-config/env/{env}/settings.yml: gitlab_ci_templates_project の今の値（{ci_project}）は、書き出したプロジェクトにありません。"
+                "共通の CI のリポジトリを gitlab-export の --project で書き出したかと、パスが合っているかを確かめてください（移行先にないと、gitlab-config が途中で止まります）"
+            )
         for p in user_ns:
             todo.append(f"リポジトリ {p} はユーザーの名前空間にあり、グループのデプロイトークンで読めません。AAP から読む認証情報を別に用意してください")
         if n_files == 0:

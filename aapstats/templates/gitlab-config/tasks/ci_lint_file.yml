@@ -1,0 +1,46 @@
+---
+# 共通のリポジトリの 1 つのブランチに、lint のジョブの定義を置く（R20-4）
+#   gl_pid: 共通のリポジトリの ID / br: ブランチ名 / gl_lint_path: ファイルのパス / gl_lint_content: 中身
+#   すでにあるときは上書きしない（お客様が直した内容を残す）
+#   保護されたブランチには直接 push できないため、書き込むときだけ保護を外す（このあと protect.yml で保護し直す）
+- name: "lint のジョブの定義があるか調べる: {{ br }}"
+  ansible.builtin.uri:
+    url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/files/{{ gl_lint_path | urlencode | replace('/', '%2F') }}?ref={{ br | urlencode }}"
+    method: HEAD
+    headers: "{{ gl_headers }}"
+    validate_certs: "{{ gitlab_validate_certs }}"
+    status_code: [200, 404]
+  register: gl_lint_cur
+
+- name: "すでにあるため、上書きしない: {{ br }} の {{ gl_lint_path }}"
+  ansible.builtin.debug:
+    msg: "共通のリポジトリの {{ br }} に {{ gl_lint_path }} がすでにあるため、settings.yml の gitlab_ci_lint_* の値では作り直しません。変えるときは、共通のリポジトリのファイルを直接直してください"
+  when: gl_lint_cur.status == 200
+
+- name: 置く
+  when: gl_lint_cur.status == 404
+  block:
+    - name: "書き込むために保護を外す: {{ br }}"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/protected_branches/{{ br | urlencode }}"
+        method: DELETE
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        status_code: [204, 404]
+
+    - name: "コミットする: {{ br }}（{{ gl_lint_path }}）"
+      ansible.builtin.uri:
+        url: "{{ gl_api }}/projects/{{ gl_pid }}/repository/commits"
+        method: POST
+        headers: "{{ gl_headers }}"
+        validate_certs: "{{ gitlab_validate_certs }}"
+        body_format: json
+        body:
+          branch: "{{ br }}"
+          commit_message: "共通の lint のジョブの定義を置く（gitlab-config）"
+          actions:
+            - action: create
+              file_path: "{{ gl_lint_path }}"
+              content: "{{ gl_lint_content }}"
+        status_code: [201]
+      changed_when: true

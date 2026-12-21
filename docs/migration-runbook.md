@@ -297,13 +297,14 @@ sed -n '/^todo:/,$p' manifest.yml           # 移行先で確かめること・�
 
 ### C-2. GitLab の標準の設定を確かめる
 
-`~/migration/gitlab-config/env/target/settings.yml` を開き、次の 3 つを書き換えます。
+`~/migration/gitlab-config/env/target/settings.yml` を開き、次の値を書き換えます。
 
 | 設定 | 書く値 |
 |---|---|
 | `gitlab_runner_available` | 移行先に GitLab Runner があれば `true`、なければ `false` |
 | `gitlab_notice_contact` | ユーザーに渡す案内に書く問い合わせ先（例: `"情報システム部 GitLab 担当（内線 1234）"`） |
 | `gitlab_ci_templates_project` | B-4 で `--project` に指定した `<共通の CI のリポジトリ>` のパス。最初は例の値（`platform/ci-templates`）が入っているので、違うときは書き換える |
+| `gitlab_ci_lint_image`、`gitlab_ci_lint_fetch`、`gitlab_ci_lint_rules`、`gitlab_ci_lint_jobs` | lint のジョブのイメージ、規則の取り方（`git` か `embed`）、動かす条件、ジョブの名前とコマンド。チェックリストの準備で決めた値を書く。共通のリポジトリにジョブの定義（`templates/lint.yml`）がまだないときだけ使う |
 
 `gitlab_deploy_token_groups` には、AAP がリポジトリを読むグループが入っています（B-6 で自動で決めたもの）。変える必要はありません。
 
