@@ -2,8 +2,11 @@
 
 import importlib.util
 import io
+import json
 import os
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -11,6 +14,8 @@ from unittest import mock
 from aapstats import bundle, cli
 from aapstats.errors import ConfigError
 from aapstats.yamlout import dumps
+
+from .test_export import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_GL = "https://gitlab.old.example.com"
@@ -33,11 +38,11 @@ def make_export(d, scm_urls, projects, credentials, images=(), groups=()):
     write(os.path.join(d, "07_projects.yml"), {"aap_projects": projects}, header=["aapstats 0.1.0 export"])
 
 
-def make_gitlab(d, groups=("automation", "docs")):
+def make_gitlab(d, groups=("automation", "docs"), projects=("automation/playbooks",)):
     write(os.path.join(d, "manifest.yml"), {"aapstats_version": "0.1.0", "source": {"url": SRC_GL, "version": "19.5.9"}, "counts": {"users": 1}})
     write(os.path.join(d, "gitlab_users.yml"), {"gitlab_users": [{"username": "u1"}]})
     write(os.path.join(d, "gitlab_groups.yml"), {"gitlab_groups": [{"path": g, "name": g} for g in groups], "gitlab_group_members": []})
-    write(os.path.join(d, "gitlab_projects.yml"), {"gitlab_projects": [{"path": "automation/playbooks"}]})
+    write(os.path.join(d, "gitlab_projects.yml"), {"gitlab_projects": [{"path": x} for x in projects]})
     os.makedirs(os.path.join(d, "projects"))
     for f in ("automation__playbooks.tar.gz", "automation__playbooks.bundle"):
         with open(os.path.join(d, "projects", f), "wb") as fh:
@@ -227,7 +232,52 @@ class TestCommand(Base):
         self.assertIn("--force", err)
 
 
+    def test_ci_templates_project_not_exported(self):
+        # 共通の CI のリポジトリ（settings.yml の gitlab_ci_templates_project）を書き出していなければ知らせる（R20）
+        self.standard()
+        m = bundle.build(self.exp, self.gl, self.out, "target", target_gitlab=DST_GL, target_aap=DST_AAP)
+        self.assertTrue(any("platform/ci-templates）は、書き出したプロジェクトにありません" in t for t in m["todo"]), m["todo"])
+        self.assertTrue(any("gitlab_ci_lint_image" in t for t in m["todo"]))
+
+    def test_ci_templates_project_exported(self):
+        make_export(self.exp, scm_urls=[], projects=[], credentials=[])
+        make_gitlab(self.gl, groups=("automation", "platform"), projects=("automation/playbooks", "platform/ci-templates"))
+        m = bundle.build(self.exp, self.gl, self.out, "target", target_gitlab=DST_GL, target_aap=DST_AAP)
+        self.assertFalse(any("書き出したプロジェクトにありません" in t for t in m["todo"]), m["todo"])
+
+
 class TestTemplates(unittest.TestCase):
+    @unittest.skipIf(shutil.which("ansible-playbook") is None or yaml is None, "ansible-playbook か PyYAML がない")
+    def test_ci_lint_template_renders(self):
+        """共通の lint のジョブの定義（R20-4、R20-5）を、settings.yml の値から git と embed の両方で作れる。"""
+        gc = os.path.join(bundle.TEMPLATES, "gitlab-config")
+        rules = {".yamllint": "extends: default\n\nrules:\n  truthy: disable\n", ".ansible-lint": "skip_list:\n  - yaml\n"}
+        with tempfile.TemporaryDirectory() as d:
+            play = [{
+                "hosts": "localhost", "gather_facts": False,
+                "vars_files": [os.path.join(gc, "env", "_template", "settings.yml")],
+                "vars": {"gl_rule_contents": rules},
+                "tasks": [{"ansible.builtin.copy": {
+                    "dest": os.path.join(d, "{{ item }}.yml"),
+                    "content": "{{ lookup('ansible.builtin.template', '%s', template_vars={'gitlab_ci_lint_fetch': item, 'gitlab_ci_templates_project': 'infra/lint-common'}) }}" % os.path.join(gc, "files", "ci-lint.yml.j2"),
+                }, "loop": ["git", "embed"]}],
+            }]
+            with open(os.path.join(d, "play.yml"), "w", encoding="utf-8") as f:
+                json.dump(play, f)
+            r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", os.path.join(d, "play.yml")], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            with open(os.path.join(d, "git.yml"), encoding="utf-8") as f:
+                git = yaml.safe_load(f)
+            with open(os.path.join(d, "embed.yml"), encoding="utf-8") as f:
+                embed = yaml.safe_load(f)
+        for doc in (git, embed):
+            self.assertEqual(doc["variables"]["CI_TEMPLATES_PROJECT"], "infra/lint-common")  # 固定の名前ではない
+            self.assertEqual(doc[".lint-base"]["image"], "gitlab-runner-lint:latest")
+            self.assertEqual(doc[".lint-base"]["rules"][2], {"if": '$CI_COMMIT_BRANCH == "devel"'})
+            self.assertEqual(doc["ansible-lint"]["script"], ["/opt/ansible-lint-wrapper.sh"])
+        self.assertIn("cp /tmp/ci-templates/.ansible-lint .ansible-lint", git[".lint-base"]["before_script"])
+        self.assertIn("cat > .yamllint <<'CI_LINT_RULES_EOF'\nextends: default\n\nrules:\n  truthy: disable\nCI_LINT_RULES_EOF\n", embed[".lint-base"]["before_script"])
+
     def test_playbooks_match_generator(self):
         """aap-config の playbook は tools/gen_aap_config.py で生成したものと同じ（手で直していない）。"""
         spec = importlib.util.spec_from_file_location("gen_aap_config", os.path.join(ROOT, "tools", "gen_aap_config.py"))

@@ -1786,11 +1786,18 @@ ansible-playbook playbooks/apply.yml -e aap_env=target --ask-vault-pass
 
 ```
 # AAP のプロジェクトが使うリポジトリと、指定したリポジトリを書き出す
-python3 -m aapstats --profile source gitlab-export --aap-export export/ --project docs/onboarding --output-dir gitlab/
+# （platform/ci-templates と docs/onboarding は例。お客様の環境のパスに置き換える）
+python3 -m aapstats --profile source gitlab-export --aap-export export/ --project platform/ci-templates --project docs/onboarding --output-dir gitlab/
 
 # すべてのプロジェクトを書き出す
 python3 -m aapstats --profile source gitlab-export --all --output-dir gitlab/
 ```
+
+> **注意: 共通の CI のリポジトリは、`--project` で必ず指定してください。** 共通の CI のリポジトリは、各プロジェクトの lint と CI の定義をまとめて置くリポジトリです。名前（パス）はお客様の環境で決まります。上の例の `platform/ci-templates` は、検証環境での名前です。
+>
+> - AAP から使われないため、`--aap-export` だけでは書き出されません。`--all` のときは、指定しなくても含まれます。
+> - 移行先の gitlab-config は、このリポジトリが移行先の GitLab にあるものとして lint の設定を置きます。書き出し忘れると、途中で止まります。
+> - 移行先の gitlab-config の `settings.yml` の `gitlab_ci_templates_project` にも、同じパスを書きます。最初は `platform/ci-templates` が入っています。
 
 <details>
 <summary>結果の例</summary>
@@ -1901,12 +1908,13 @@ $ python3 -m aapstats bundle --export export/ --gitlab gitlab/ --output-dir bund
   gitlab-config: 定義 3 ファイル、プロジェクトのファイル 6 件、デプロイトークンを作るグループ: automation
   aap-config: 定義 17 ファイル、置き換える URL 1 件
 
-■ 移行先で確かめること・書き込むこと（5 件。手順は docs/migration-runbook.md）
+■ 移行先で確かめること・書き込むこと（6 件。手順は docs/migration-runbook.md）
   1. gitlab-config/env/target/settings.yml: gitlab_runner_available（Runner があるか）と gitlab_notice_contact（ユーザーへの案内に書く問い合わせ先）を確かめる
-  2. aap-config/env/target/mapping.yml: 実行環境のイメージ（2 件）を、移行先の AAP が取得できるかを確かめ、場所が変わるなら右側を書き換える
-  3. aap-config/env/target/mapping.yml と vault.enc.yml: 認証情報 gitlab-src に、グループ automation のデプロイトークン（gitlab-config の output/deploy_tokens_target.yml）を入れる。username は mapping.yml の credential_inputs に、token は vault の vault_credentials の gitlab-src の password に入れる（GitLab の移行のあと）
-  4. aap-config/env/target/mapping.yml: 組織に属さない認証情報の持ち主（aap_credential_default_owner、下書きは user: admin）を確かめる
-  5. aap-config/env/target/vault_template.yml を vault.enc.yml にコピーして暗号化し、ansible-vault edit で秘密の値を入れる（移行先で行う）
+  2. gitlab-config/env/target/settings.yml: 共通の CI のリポジトリのパス（gitlab_ci_templates_project）と、lint のジョブの値（gitlab_ci_lint_image、gitlab_ci_lint_fetch、gitlab_ci_lint_rules、gitlab_ci_lint_jobs）を、お客様の環境に合わせる
+  3. aap-config/env/target/mapping.yml: 実行環境のイメージ（2 件）を、移行先の AAP が取得できるかを確かめ、場所が変わるなら右側を書き換える
+  4. aap-config/env/target/mapping.yml と vault.enc.yml: 認証情報 gitlab-src に、グループ automation のデプロイトークン（gitlab-config の output/deploy_tokens_target.yml）を入れる。username は mapping.yml の credential_inputs に、token は vault の vault_credentials の gitlab-src の password に入れる（GitLab の移行のあと）
+  5. aap-config/env/target/mapping.yml: 組織に属さない認証情報の持ち主（aap_credential_default_owner、下書きは user: admin）を確かめる
+  6. aap-config/env/target/vault_template.yml を vault.enc.yml にコピーして暗号化し、ansible-vault edit で秘密の値を入れる（移行先で行う）
 ```
 
 `aap-config/env/target/mapping.yml`（下書き）:

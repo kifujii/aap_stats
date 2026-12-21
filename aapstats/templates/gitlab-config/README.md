@@ -14,7 +14,7 @@ gitlab-config/
 ├── tasks/                  playbook から呼ぶ共通の処理
 ├── definitions/            移行元の定義（aapstats gitlab-export で書き出したもの）と、新しく作るプロジェクトの定義
 ├── files/
-│   ├── ci-templates/       共通のリポジトリに置く lint のジョブの定義
+│   ├── ci-lint.yml.j2      共通のリポジトリに置く lint のジョブの定義（settings.yml の値から作る）
 │   ├── project-gitlab-ci.yml.j2  各プロジェクトに置く .gitlab-ci.yml（共通のリポジトリを include するだけ）
 │   └── user-notice.txt.j2  ユーザーに渡す案内の文面（仮のパスワードと、変更の手順）
 ├── env/<環境名>/
@@ -87,7 +87,7 @@ ansible-playbook playbooks/05_projects.yml -e gitlab_env=<環境名> -e '{"gitla
 | 2 | `02_groups.yml` | グループを作る（親のグループから順に） |
 | 3 | `03_group_members.yml` | グループのメンバーを割り当てる |
 | 4 | `04_import_projects.yml` | プロジェクトを取り込む。エクスポートのファイルでインポートし（Merge Request、Issue なども移る）、失敗したら git bundle からコードだけを移す。移行先にすでにあるプロジェクトは取り込まない |
-| 5 | `08_ci_templates.yml` | 共通のリポジトリ（`platform/ci-templates`）に lint のジョブの定義を置き、各グループから読めるようにする |
+| 5 | `08_ci_templates.yml` | 共通のリポジトリ（`gitlab_ci_templates_project`）に lint のジョブの定義を置き（すでにあれば上書きしない）、各グループから読めるようにする。共通のリポジトリそのものは作らない |
 | 6 | `05_projects.yml` | 各プロジェクトに標準の設定を当てる（常設ブランチ、保護、Merge Request の設定、`.gitlab-ci.yml`、古い lint の設定のファイルの削除）。`gitlab_new_projects.yml` のプロジェクトは、なければ作る |
 | 7 | `06_project_members.yml` | プロジェクト単位のメンバーを割り当て、定義にない直接のメンバーを外す |
 | 8 | `07_hooks.yml` | Webhook を作る |
@@ -103,11 +103,36 @@ ansible-playbook playbooks/05_projects.yml -e gitlab_env=<環境名> -e '{"gitla
 |---|---|
 | `gitlab_runner_available` | Runner があるか。`true` にすると「パイプラインが成功しないとマージできない」を有効にする。Runner がない環境で有効にすると、どの Merge Request もマージできなくなる |
 | `gitlab_standard_branches`、`gitlab_protection` | 常設ブランチと保護。既定では、誰も直接 push できず、Developer 以上がマージできる |
-| `gitlab_ci_templates_project` ほか | 共通のリポジトリと、include するファイル |
-| `gitlab_ci_old_files` | 移行したプロジェクトから消す、古い lint の設定のファイル |
+| `gitlab_ci_templates_project`、`gitlab_ci_templates_ref`、`gitlab_ci_template_file` | 共通のリポジトリのパス（お客様の環境のパスに書き換える）、読むブランチ、lint のジョブの定義のファイル（既定は `/templates/lint.yml`） |
+| `gitlab_ci_old_files` | lint の規則のファイル。共通のリポジトリの直下に置く。移行したプロジェクトからは消し、lint のジョブが実行時にプロジェクトの直下に写す |
+| `gitlab_ci_lint_image`、`gitlab_ci_lint_fetch`、`gitlab_ci_lint_rules`、`gitlab_ci_lint_jobs` | lint のジョブのイメージ、規則の取り方（`git` か `embed`）、動かす条件、ジョブの名前とコマンド。共通のリポジトリにジョブの定義がないときに、この値から作る（下の「lint と CI の共通化」） |
 | `gitlab_deploy_token_groups` | デプロイトークンを作るグループ |
 | `gitlab_prune_project_members` | 定義にない、プロジェクトの直接のメンバーを外すか（既定は外す） |
 | `gitlab_notice_contact` | ユーザーごとの案内に書く問い合わせ先 |
+
+## lint と CI の共通化
+
+lint の規則（`.ansible-lint`、`.yamllint`）とジョブの定義を、共通のリポジトリ 1 か所に置きます。各プロジェクトの `.gitlab-ci.yml` は、共通のリポジトリのジョブの定義を include する数行だけにします。規則やジョブを直すときは、共通のリポジトリだけを直せば、全プロジェクトに反映されます。
+
+```
+共通のリポジトリ（gitlab_ci_templates_project）
+├── .ansible-lint、.yamllint    lint の規則（gitlab_ci_old_files）。移行元から持ってくるか、先に置いておく
+└── templates/lint.yml          lint のジョブの定義（gitlab_ci_template_file）。なければ 08 が作って置く
+
+各プロジェクト
+└── .gitlab-ci.yml              共通のリポジトリの templates/lint.yml を include するだけ（05 が置き換える）
+```
+
+**ジョブの定義の作り方**: `08_ci_templates.yml` は、共通のリポジトリの常設ブランチにジョブの定義がなければ、`settings.yml` の `gitlab_ci_lint_*` の値から `files/ci-lint.yml.j2` で作って置きます。すでにあれば上書きしません。置いたあとは、共通のリポジトリのファイルを直接直します。gitlab-config を流し直しても、直した内容は残ります。
+
+**規則の取り方**（`gitlab_ci_lint_fetch`）: lint のジョブは、規則のファイルをプロジェクトの直下に用意してから、`gitlab_ci_lint_jobs` のコマンドを動かします。規則のファイルが移行元と同じ場所にあるので、lint のコマンド（ラッパーのスクリプトなど）を変えずに使えます。
+
+| 値 | 規則の取り方 | イメージに要るもの | 規則を直す場所 |
+|---|---|---|---|
+| `git`（既定） | ジョブの最初に、共通のリポジトリを CI/CD ジョブトークンで `git clone` し、規則のファイルを写す | `git` | 共通のリポジトリの直下の規則のファイル |
+| `embed` | 08 を流したときの規則の中身を、ジョブの定義に埋め込む。ジョブの最初に、ファイルとして書き出す | なし | 共通のリポジトリのジョブの定義の中 |
+
+**共通化しないプロジェクト**: `.gitlab-ci.yml` に lint 以外のジョブがあるプロジェクトは、`definitions/gitlab_projects.yml`（または `gitlab_new_projects.yml`）のそのプロジェクトに `ci: false` を書きます。05 は、そのプロジェクトの `.gitlab-ci.yml` を置き換えず、規則のファイルも消しません。
 
 ## 注意
 

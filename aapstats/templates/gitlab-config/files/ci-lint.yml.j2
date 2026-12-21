@@ -1,0 +1,55 @@
+# 共通の lint のジョブ（R20）
+# 各プロジェクトの .gitlab-ci.yml から include で読み込みます。このファイルを直すと、全プロジェクトに反映されます。
+# gitlab-config が settings.yml の gitlab_ci_lint_* の値から初めて置いたもので、以後 gitlab-config は上書きしません。
+# イメージ、動かす条件、コマンドは、このファイルを直接直してかまいません。
+{% if gitlab_ci_lint_fetch == 'git' %}
+#
+# lint の規則（{{ gitlab_ci_old_files | join('、') }}）は、ジョブの実行時にこのリポジトリから取り、
+# プロジェクトの直下に写してから lint を動かします（イメージに git が要ります）。
+# 規則を変えるときは、このリポジトリの直下にある規則のファイルを直します。
+{% else %}
+#
+# lint の規則（{{ gitlab_ci_old_files | join('、') }}）の中身は、下の before_script に埋め込んでいます。
+# ジョブの実行時に、プロジェクトの直下にファイルとして書き出してから lint を動かします。
+# 規則を変えるときは、下の before_script を直します（このリポジトリの直下にある規則のファイルは使いません）。
+{% endif %}
+variables:
+  CI_TEMPLATES_PROJECT: {{ gitlab_ci_templates_project | to_json }}
+  CI_TEMPLATES_REF: {{ gitlab_ci_templates_ref | to_json }}
+
+stages:
+  - lint
+
+.lint-base:
+  stage: lint
+  image: {{ gitlab_ci_lint_image | to_json }}
+{% if gitlab_ci_lint_rules | length > 0 %}
+  rules:
+{{ gitlab_ci_lint_rules | to_nice_yaml(indent=2, width=1000) | trim | indent(4, first=true) }}
+{% endif %}
+{% if gitlab_ci_old_files | length > 0 %}
+  before_script:
+{% if gitlab_ci_lint_fetch == 'git' %}
+    # このリポジトリを読むには、プロジェクトのグループが CI/CD ジョブトークンの許可リストに入っている必要がある（gitlab-config が入れる）
+    - git clone --depth 1 --branch "$CI_TEMPLATES_REF" "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:${CI_SERVER_PORT}/${CI_TEMPLATES_PROJECT}.git" /tmp/ci-templates
+{% for f in gitlab_ci_old_files %}
+    - cp {{ ('/tmp/ci-templates/' ~ f) | quote }} {{ f | quote }}
+{% endfor %}
+{% else %}
+{% for f in gitlab_ci_old_files %}
+    - |
+      cat > {{ f | quote }} <<'CI_LINT_RULES_EOF'
+{{ gl_rule_contents[f].rstrip('\n') | indent(6, first=true) }}
+      CI_LINT_RULES_EOF
+{% endfor %}
+{% endif %}
+{% endif %}
+{% for name, commands in gitlab_ci_lint_jobs.items() %}
+
+{{ name }}:
+  extends: .lint-base
+  script:
+{% for c in commands %}
+    - {{ c | to_json(ensure_ascii=false) }}
+{% endfor %}
+{% endfor %}

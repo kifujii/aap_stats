@@ -13,11 +13,34 @@ gitlab_protection:
   merge_access_level: 30
 
 # lint と CI の共通のリポジトリ（R20）
+# 共通のリポジトリのパス。お客様の環境のパスに書き換える（gitlab-export で --project に指定したもの）
 gitlab_ci_templates_project: platform/ci-templates
 gitlab_ci_templates_ref: main
-gitlab_ci_template_file: /templates/ansible-lint.yml
-# 移行したプロジェクトから消す、古い lint の設定のファイル（R20-3）
+# 共通のリポジトリの中の、lint のジョブの定義のファイル。各プロジェクトの .gitlab-ci.yml が include で読む
+gitlab_ci_template_file: /templates/lint.yml
+# lint の規則のファイル（R20-3）。共通のリポジトリの直下に置く。移行したプロジェクトからは消す。
+# lint のジョブは、実行時にこのファイルをプロジェクトの直下に写してから動く
 gitlab_ci_old_files: [.yamllint, .ansible-lint]
+
+# lint のジョブの定義（R20-4）。共通のリポジトリにジョブの定義のファイルがないときに、この値から作って置く。
+# すでにあるときは上書きしない（置いたあとは、共通のリポジトリのファイルを直接直す）
+# イメージ。お客様の今の .gitlab-ci.yml と同じものにする
+gitlab_ci_lint_image: gitlab-runner-lint:latest
+# 規則の取り方（R20-5）
+#   git:   ジョブの最初に、共通のリポジトリを git clone して取る。イメージに git が要る
+#   embed: 規則の中身を、ジョブの定義に埋め込む。イメージに何も要らないが、規則はジョブの定義の中で直す
+gitlab_ci_lint_fetch: git
+# ジョブを動かす条件（GitLab の rules をそのまま書く）
+gitlab_ci_lint_rules:
+  - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  - if: '$CI_COMMIT_BRANCH == "main"'
+  - if: '$CI_COMMIT_BRANCH == "devel"'
+# ジョブの名前と、実行するコマンド（1 つのジョブに複数のコマンドを書ける）
+gitlab_ci_lint_jobs:
+  yamllint:
+    - yamllint .
+  ansible-lint:
+    - /opt/ansible-lint-wrapper.sh
 
 # 仮のパスワードの一覧を保存するディレクトリ（リポジトリの .gitignore で除外している）
 gitlab_output_dir: output
